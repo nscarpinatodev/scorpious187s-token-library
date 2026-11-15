@@ -63,7 +63,7 @@
   "STL.Browser.Selected": "Selected",
   "STL.Browser.SelectAll": "Select All Matching",
   "STL.Browser.ClearSelection": "Clear Selection",
-  "STL.Browser.SelectHint": "Click a thumbnail to pin it; ctrl- or shift-click to select several for tagging.",
+  "STL.Browser.SelectHint": "Click a thumbnail to pin it; ctrl- or shift-click to select several to tag, or to apply as a set.",
   "STL.Browser.Matching": "Matching",
   "STL.Browser.ClearFilters": "Clear",
   "STL.Browser.EditCategory": "Edit category",

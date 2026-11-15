@@ -17,8 +17,8 @@
 
 import { SETTINGS, MODULE_ID, FLAGS } from '../constants.js';
 import { get } from '../settings.js';
-import { isBuilt, images as libraryImages, randomImage } from '../library/index.js';
-import { savedSelection, matchCategory } from '../library/matching.js';
+import { isBuilt, randomImage } from '../library/index.js';
+import { savedSelection, selectionPool, matchCategory } from '../library/matching.js';
 import { ringFields, updateForImage } from '../ring/apply.js';
 import { variantPathFor, hasVariantSync, currentVariant } from '../ring/bake.js';
 import { encodePath } from '../storage/paths.js';
@@ -101,8 +101,10 @@ function chooseImage(actor, document) {
     if (actor.prototypeToken?.randomImg) return null;
     // A pinned single image is already on the prototype token.
     if (saved.file) return null;
-    const image = randomImage(saved.categoryId, saved.facets);
-    return image ? { image, source: 'selection' } : null;
+    const pool = selectionPool(saved);
+    return pool.length
+      ? { image: pool[Math.floor(Math.random() * pool.length)], source: 'selection' }
+      : null;
   }
 
   if (!get(SETTINGS.AUTO_APPLY)) return null;
@@ -147,7 +149,7 @@ export function rerollToken(tokenDocument) {
   if (!actor) return null;
   const saved = savedSelection(actor);
   if (!saved) return null;
-  const pool = libraryImages(saved.categoryId, saved.facets);
+  const pool = selectionPool(saved);
   if (!pool.length) return null;
   return pool[Math.floor(Math.random() * pool.length)];
 }

@@ -21,6 +21,8 @@ import { slugify } from '../storage/paths.js';
  * @property {string} categoryId
  * @property {Record<string, string[]>} facets  Facet filter; empty means "any".
  * @property {string|null} file  A pinned single image path, or null for random.
+ * @property {string[]|null} files  An explicit set of image paths to roll from,
+ *           hand-picked in the browser, or null to roll from the facet filter.
  */
 
 /** Read the GM's saved selection off an actor, if any. */
@@ -31,7 +33,28 @@ export function savedSelection(actor) {
     categoryId: raw.categoryId,
     facets: raw.facets ?? {},
     file: raw.file ?? null,
+    files: Array.isArray(raw.files) && raw.files.length ? raw.files : null,
   };
+}
+
+/**
+ * The images a selection rolls from.
+ *
+ * Hand-picked files win over the facet filter — they are what the GM actually
+ * chose. If every one of them has since left the library, fall back to the
+ * filter, the same way a missing pinned file does.
+ *
+ * @param {Selection|null} selection
+ * @returns {object[]}
+ */
+export function selectionPool(selection) {
+  if (!selection?.categoryId) return [];
+  if (selection.files?.length) {
+    const chosen = new Set(selection.files);
+    const picked = images(selection.categoryId).filter(image => chosen.has(image.path));
+    if (picked.length) return picked;
+  }
+  return images(selection.categoryId, selection.facets ?? {});
 }
 
 /**
@@ -47,6 +70,7 @@ export async function saveSelection(actor, selection) {
     categoryId: selection.categoryId,
     facets: selection.facets ?? {},
     file: selection.file ?? null,
+    files: selection.files?.length ? [...selection.files] : null,
   };
 
   // v14 has an explicit replace operator; v13 gets the same result in two steps.
@@ -135,13 +159,15 @@ export function matchCategory(actor) {
 export function resolveForActor(actor) {
   const saved = savedSelection(actor);
   if (saved && category(saved.categoryId)) {
-    // A pinned file wins outright; otherwise pick from the saved filter.
+    // A pinned file wins outright; otherwise pick from the saved set.
     if (saved.file) {
       const pinned = images(saved.categoryId).find(i => i.path === saved.file);
       if (pinned) return { image: pinned, selection: saved, source: 'selection' };
     }
-    const image = randomImage(saved.categoryId, saved.facets);
-    if (image) return { image, selection: saved, source: 'selection' };
+    const pool = selectionPool(saved);
+    if (pool.length) {
+      return { image: pool[Math.floor(Math.random() * pool.length)], selection: saved, source: 'selection' };
+    }
   }
 
   const matched = matchCategory(actor);
@@ -152,7 +178,7 @@ export function resolveForActor(actor) {
 
   return {
     image,
-    selection: { categoryId: matched.category.id, facets: {}, file: null },
+    selection: { categoryId: matched.category.id, facets: {}, file: null, files: null },
     source: 'match',
   };
 }

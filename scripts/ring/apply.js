@@ -26,10 +26,10 @@
 
 import { SETTINGS, RING_MODES, MODULE_ID, FLAGS } from '../constants.js';
 import { get, resolveRingEffects } from '../settings.js';
-import { globFor, images as libraryImages, portraitFor } from '../library/index.js';
+import { globFor, portraitFor } from '../library/index.js';
 import { ensureBaked, variantPathFor, pendingBakes, currentVariant } from './bake.js';
 import { encodePath } from '../storage/paths.js';
-import { saveSelection } from '../library/matching.js';
+import { saveSelection, selectionPool } from '../library/matching.js';
 import { log } from '../logger.js';
 
 /** The active presentation mode. */
@@ -191,7 +191,7 @@ export async function applyToTokens(tokenDocuments, image, { varyPerToken = fals
  * cannot express an arbitrary facet filter.
  *
  * @param {Actor} actor
- * @param {{categoryId: string, facets: Record<string,string[]>, file: string|null}} selection
+ * @param {{categoryId: string, facets: Record<string,string[]>, file: string|null, files?: string[]|null}} selection
  * @param {object} [options]
  * @param {boolean} [options.updatePlaced=true] Also retexture this actor's
  *        existing tokens on the current scene. Unlinked tokens do not inherit
@@ -205,8 +205,11 @@ export async function applyToActor(actor, selection, { updatePlaced = true } = {
   }
 
   const { categoryId, facets = {}, file = null } = selection;
+  // A single pinned file and a hand-picked set are two different selections;
+  // the pin is the narrower one, so it wins.
+  const files = !file && selection.files?.length ? [...selection.files] : null;
 
-  const pool = libraryImages(categoryId, facets);
+  const pool = selectionPool({ categoryId, facets, files });
   if (!pool.length) {
     ui.notifications?.warn(game.i18n.localize('STL.Warn.EmptySelection'));
     return null;
@@ -222,8 +225,8 @@ export async function applyToActor(actor, selection, { updatePlaced = true } = {
   };
 
   // A native glob is only possible for an unfiltered, single-directory,
-  // single-extension set — and never for a pinned single image.
-  const glob = pinned ? null : await wildcardFor(categoryId, facets, pool);
+  // single-extension set — never for a pinned image or a hand-picked set.
+  const glob = (pinned || files) ? null : await wildcardFor(categoryId, facets, pool);
   if (glob) {
     update['prototypeToken.texture.src'] = glob;
     update['prototypeToken.randomImg'] = true;
@@ -232,7 +235,7 @@ export async function applyToActor(actor, selection, { updatePlaced = true } = {
   }
 
   await worldActor.update(update);
-  await saveSelection(worldActor, { categoryId, facets, file });
+  await saveSelection(worldActor, { categoryId, facets, file, files });
 
   // Bring existing tokens in line. Linked tokens follow the prototype on their
   // own; unlinked ones each hold their own texture and must be written.

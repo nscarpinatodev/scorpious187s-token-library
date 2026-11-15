@@ -107,6 +107,7 @@ export class TokenLibraryBrowser extends HandlebarsApplicationMixin(ApplicationV
       if (saved && category(saved.categoryId)) {
         this.#filter = foundry.utils.deepClone(saved.facets ?? {});
         if (saved.file) this.#selection = new Set([saved.file]);
+        else if (saved.files) this.#selection = new Set(saved.files);
         return saved.categoryId;
       }
     }
@@ -422,6 +423,7 @@ export class TokenLibraryBrowser extends HandlebarsApplicationMixin(ApplicationV
       categoryId: this.categoryId,
       facets: this.#filter,
       file: this.#pinnedFile(),
+      files: this.#chosenFiles(),
     });
     if (!result) return;
 
@@ -435,9 +437,24 @@ export class TokenLibraryBrowser extends HandlebarsApplicationMixin(ApplicationV
     this.render();
   }
 
-  /** Exactly one selected image means "pin this"; anything else means "the set". */
+  /** Exactly one selected image means "pin this". */
   #pinnedFile() {
     return this.#selection.size === 1 ? [...this.#selection][0] : null;
+  }
+
+  /**
+   * Several selected images mean "roll from exactly these".
+   *
+   * When the selection is the whole filtered set, the filter already says the
+   * same thing, so save that instead: it can become a native wildcard, and it
+   * keeps covering art added to the category later.
+   */
+  #chosenFiles() {
+    if (this.#selection.size < 2) return null;
+    const matches = this.matches;
+    const isWholeSet = matches.length === this.#selection.size
+      && matches.every(image => this.#selection.has(image.path));
+    return isWholeSet ? null : [...this.#selection];
   }
 
   /** What a token apply should draw from: the explicit selection, else the filter. */
