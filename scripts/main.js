@@ -27,6 +27,8 @@ import { openBrowser, TokenLibraryBrowser } from './apps/browser.js';
 import { CategoryEditor } from './apps/category-editor.js';
 import { TraitEditor } from './apps/trait-editor.js';
 import { ImportDialog } from './apps/import-dialog.js';
+import { openPromoteDialog, promotionTargets } from './apps/promote-dialog.js';
+import { canPromote, promoteToken } from './actors/promote.js';
 import { registerFrameSource, available as tokenizerAvailable } from './integrations/tokenizer2.js';
 import { libApi } from './integrations/lib.js';
 import { log } from './logger.js';
@@ -126,6 +128,7 @@ Hooks.once('ready', async () => {
     library: { build, categories, category, imageCount, isBuilt, seedDefaults },
     matching: { matchCategory, savedSelection },
     apply: { applyToActor, applyToTokens, ringMode },
+    actors: { promoteToken, canPromote, openPromoteDialog },
     storage: { ensureLibraryTree, relocate: runWithProgress },
   });
 
@@ -234,6 +237,15 @@ function registerTokenHudButton() {
     tooltip: game.i18n.localize('STL.Browser.OpenForActor'),
     condition: () => operational(),
     onClick: (actor) => openBrowser({ actor }),
+  });
+
+  // Only on unlinked tokens: a linked one already is its own actor.
+  addTokenHudButton({
+    cssClass: 'stl-hud-promote',
+    icon: 'fas fa-user-plus',
+    tooltip: game.i18n.localize('STL.Promote.Button'),
+    condition: (actor, hud) => operational() && canPromote(hud?.object?.document),
+    onClick: (actor, hud) => openPromoteDialog(promotionTargets(hud?.object?.document ?? null)),
   });
 }
 

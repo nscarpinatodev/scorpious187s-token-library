@@ -179,5 +179,15 @@
   "STL.Traits.RemoveValueMessage": "<p>Remove <strong>{value}</strong>?</p><p>{count} image(s) carry it. They keep the tag, but it stops being offered as a filter.</p>",
   "STL.Traits.Stray": "Also found on images:",
   "STL.Traits.DuplicateId": "Two traits share the id \"{id}\". Ids must be unique.",
-  "STL.Traits.Saved": "Saved {count} trait(s)."
+  "STL.Traits.Saved": "Saved {count} trait(s).",
+  "STL.Promote.Button": "Make into its own actor",
+  "STL.Promote.Title": "Make Unique Actors",
+  "STL.Promote.Intro": "<p>Each token becomes a full actor of its own, with its current stats, items and art. The token on the scene is relinked to the new actor, so nothing on the map changes and anything that happens to it from now on is kept.</p>",
+  "STL.Promote.Names": "Names",
+  "STL.Promote.Folder": "Folder",
+  "STL.Promote.SameFolder": "Same folder as the original",
+  "STL.Promote.Confirm": "Create Actors",
+  "STL.Promote.NothingToPromote": "Select one or more unlinked tokens. A linked token already has an actor of its own.",
+  "STL.Promote.Done": "Created {count} actor(s).",
+  "STL.Promote.Failed": "Could not make an actor for {name}: {error}"
 }

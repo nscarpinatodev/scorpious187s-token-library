@@ -271,6 +271,21 @@ still rendered the same subject — variety has to come from this module.
 Only a fresh drop is rolled. A token that is copied, pasted or duplicated keeps
 the art it already has.
 
+## Making a token its own actor
+
+Twenty villagers dropped from one `Commoner` actor are twenty tokens over a
+single actor — fine for a crowd, but if the party recruits one of them, that
+token is the only place the person exists. Select the tokens, right-click one,
+and use **Make into its own actor** on the token HUD (GM only, unlinked tokens
+only).
+
+Each token becomes a world actor with its current stats, items and effects —
+damage included — and its art: the token's look becomes the actor's prototype
+token, and the avatar is the portrait paired with that art when there is one.
+The token on the scene is relinked to the new actor, so it stays where it is and
+everything that happens to it from then on is kept. Names are asked for up
+front, one per token.
+
 ## Adding art
 
 Open the browser (token controls, an actor sheet header, the token HUD, or the
@@ -334,6 +349,7 @@ api.apply.applyToActor(actor, {                // apply a filtered selection
   file: null,
 });
 api.matching.matchCategory(actor);             // what category would this actor get?
+await api.actors.promoteToken(token.document, { name: 'Mira' });  // token → its own actor
 ```
 
 Hooks:

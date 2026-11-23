@@ -123,6 +123,25 @@ export function facetUsage() {
 }
 
 /**
+ * Find a library image by its (decoded) source path, in any category.
+ * @param {string} path
+ * @returns {LibraryImage|null}
+ */
+export function imageByPath(path) {
+  if (!path) return null;
+  for (const cat of state.categories.values()) {
+    const found = cat.images.find(image => image.path === path);
+    if (found) return found;
+  }
+  return null;
+}
+
+/** Every library image, across all categories. */
+export function allImages() {
+  return [...state.categories.values()].flatMap(cat => cat.images);
+}
+
+/**
  * The portrait paired with an image, or null.
  * Resolved at build time; this is just the lookup.
  * @param {LibraryImage|null} image
