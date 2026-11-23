@@ -117,6 +117,16 @@ export const FLAGS = Object.freeze({
   SELECTION: 'selection',
   /** Set on tokens we auto-applied, so we never fight a later manual change. */
   AUTO_APPLIED: 'autoApplied',
+  /**
+   * The library image (decoded source path) a placed token was given.
+   *
+   * Two jobs. A copied or pasted token carries its flags along, so this is how
+   * creation tells "a copy of a token that already has its art" from "a fresh
+   * drop to roll for" — without it every paste re-rolled. And it is how
+   * promoting a token finds the portrait paired with its art. Never set on a
+   * prototype token: then every fresh drop would look like a copy.
+   */
+  IMAGE: 'image',
 });
 
 // ── Storage layout ───────────────────────────────────────────────────────────

@@ -268,6 +268,9 @@ time instead.
 subject texture, so `randomImg` would randomise `texture.src` while every token
 still rendered the same subject — variety has to come from this module.
 
+Only a fresh drop is rolled. A token that is copied, pasted or duplicated keeps
+the art it already has.
+
 ## Adding art
 
 Open the browser (token controls, an actor sheet header, the token HUD, or the

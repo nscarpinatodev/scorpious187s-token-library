@@ -167,7 +167,12 @@ export async function applyToTokens(tokenDocuments, image, { varyPerToken = fals
     const chosen = (varyPerToken && pool?.length)
       ? pool[Math.floor(Math.random() * pool.length)]
       : image;
-    const update = { _id: doc.id, ...(await updateForImage(chosen)) };
+    const update = {
+      _id: doc.id,
+      ...(await updateForImage(chosen)),
+      // Placed tokens only — see FLAGS.IMAGE for why prototypes never get it.
+      [`flags.${MODULE_ID}.${FLAGS.IMAGE}`]: chosen.path,
+    };
     if (!doc.parent) continue;
     if (!byScene.has(doc.parent)) byScene.set(doc.parent, []);
     byScene.get(doc.parent).push(update);

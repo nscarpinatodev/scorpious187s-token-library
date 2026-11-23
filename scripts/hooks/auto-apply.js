@@ -68,6 +68,7 @@ function onPreCreateToken(document, data, options, userId) {
   // neither, so prefer the base actor.
   const actor = document.baseActor ?? document.actor;
   if (!actor) return;
+  if (arrivesWithArt(document, actor)) return;
 
   const choice = chooseImage(actor, document);
   if (!choice) return;
@@ -81,12 +82,36 @@ function onPreCreateToken(document, data, options, userId) {
     return;
   }
 
-  const update = { 'texture.src': src, ...ringFields(src) };
+  const update = {
+    'texture.src': src,
+    ...ringFields(src),
+    [`flags.${MODULE_ID}.${FLAGS.IMAGE}`]: choice.image.path,
+  };
   if (choice.source === 'match') {
     update[`flags.${MODULE_ID}.${FLAGS.AUTO_APPLIED}`] = true;
   }
   document.updateSource(update);
   log.debug(`${choice.source === 'match' ? 'auto-applied' : 'rolled'} ${choice.image.filename} for "${actor.name}"`);
+}
+
+/**
+ * True when a token being created already has its art: a copy, paste or
+ * duplicate of a placed token, rather than a fresh drop from the actor.
+ *
+ * Pasting creates the token from the original's full data, so it reaches this
+ * hook exactly like a drop — and used to be re-rolled, which made it
+ * impossible to copy a token and keep its face.
+ *
+ * Two signals, because tokens placed before the IMAGE flag existed carry
+ * nothing: our flag, or artwork that differs from what the prototype would
+ * give. A fresh drop always arrives with the prototype's texture (randomImg
+ * prototypes are left to Foundry anyway — see chooseImage).
+ */
+function arrivesWithArt(document, actor) {
+  if (document.getFlag(MODULE_ID, FLAGS.IMAGE)) return true;
+  if (document.getFlag(MODULE_ID, FLAGS.AUTO_APPLIED)) return true;
+  const src = document.texture?.src;
+  return !!src && src !== actor.prototypeToken?.texture?.src;
 }
 
 /**
@@ -136,6 +161,7 @@ async function onCreateToken(document, options, userId) {
     // Same marker the synchronous path sets, so a deferred auto-apply is still
     // recognised as ours and never fights a later manual change.
     if (pending.source === 'match') update[`flags.${MODULE_ID}.${FLAGS.AUTO_APPLIED}`] = true;
+    update[`flags.${MODULE_ID}.${FLAGS.IMAGE}`] = pending.image.path;
     await document.update(update);
     log.debug(`completed deferred apply for "${document.name}"`);
   } catch (err) {
