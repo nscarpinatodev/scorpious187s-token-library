@@ -134,6 +134,12 @@ export const FLAGS = Object.freeze({
    * prototype token: then every fresh drop would look like a copy.
    */
   IMAGE: 'image',
+  /**
+   * A one-off key on a token whose art could not be chosen synchronously at
+   * creation, matching it to its pending entry in hooks/auto-apply.js. Removed
+   * as soon as that entry is finished.
+   */
+  DEFERRED: 'deferred',
 });
 
 // ── Storage layout ───────────────────────────────────────────────────────────

@@ -26,11 +26,16 @@ import { log } from '../logger.js';
 
 /**
  * Applies that could not be resolved synchronously, finished on create.
- * Keyed by actor rather than token id, because preCreateToken runs before the
- * token has one. FIFO per actor, which is correct for multi-drops.
- * @type {Array<{actorId: string, image: object, source: 'selection'|'match'}>}
+ *
+ * preCreateToken runs before the token has an id, so each deferred token is
+ * tagged with a one-off key (FLAGS.DEFERRED) and the entry is looked up by it.
+ * This used to be a FIFO per actor, which broke on a batch where only some
+ * tokens deferred: the first token created took the entry, overwriting the art
+ * it had already been given, and the token that actually deferred was left on
+ * the prototype's art.
+ * @type {Map<string, {image: object, source: 'selection'|'match'}>}
  */
-const deferred = [];
+const deferred = new Map();
 
 export function registerAutoApply() {
   Hooks.on('preCreateToken', onPreCreateToken);
@@ -77,7 +82,9 @@ function onPreCreateToken(document, data, options, userId) {
   const src = encodePath(syncTexturePath(choice.image) ?? '') || null;
   if (!src) {
     // Processed variant not ready — finish asynchronously after create.
-    deferred.push({ actorId: actor.id, image: choice.image, source: choice.source });
+    const key = foundry.utils.randomID();
+    deferred.set(key, { image: choice.image, source: choice.source });
+    document.updateSource({ [`flags.${MODULE_ID}.${FLAGS.DEFERRED}`]: key });
     log.debug(`deferring frame-mode apply for "${actor.name}" (composite not baked)`);
     return;
   }
@@ -147,21 +154,39 @@ function chooseImage(actor, document) {
   return { image, source: 'match' };
 }
 
+/**
+ * An update that deletes one of this module's flags. v14 has an explicit
+ * deletion operator; v13 uses the `-=` key prefix.
+ * @param {string} flag
+ * @returns {Record<string, unknown>}
+ */
+function flagDeletion(flag) {
+  const ForcedDeletion = foundry.data?.operators?.ForcedDeletion;
+  return ForcedDeletion
+    ? { [`flags.${MODULE_ID}.${flag}`]: ForcedDeletion.create() }
+    : { [`flags.${MODULE_ID}.-=${flag}`]: null };
+}
+
 /** Finish any apply that could not be resolved synchronously. */
 async function onCreateToken(document, options, userId) {
   if (game.user.id !== userId || !game.user.isGM) return;
 
-  const actorId = document.baseActor?.id ?? document.actor?.id;
-  const index = deferred.findIndex(entry => entry.actorId === actorId);
-  if (index === -1) return;
-  const [pending] = deferred.splice(index, 1);
+  const key = document.getFlag(MODULE_ID, FLAGS.DEFERRED);
+  if (!key) return;
+  const pending = deferred.get(key);
+  deferred.delete(key);
 
+  // The key has done its job either way; a copy of this token must not carry it.
+  const update = flagDeletion(FLAGS.DEFERRED);
   try {
-    const update = await updateForImage(pending.image);
-    // Same marker the synchronous path sets, so a deferred auto-apply is still
-    // recognised as ours and never fights a later manual change.
-    if (pending.source === 'match') update[`flags.${MODULE_ID}.${FLAGS.AUTO_APPLIED}`] = true;
-    update[`flags.${MODULE_ID}.${FLAGS.IMAGE}`] = pending.image.path;
+    // No entry: a paste of a token whose own finish never ran. Just tidy up.
+    if (pending) {
+      Object.assign(update, await updateForImage(pending.image));
+      // Same marker the synchronous path sets, so a deferred auto-apply is still
+      // recognised as ours and never fights a later manual change.
+      if (pending.source === 'match') update[`flags.${MODULE_ID}.${FLAGS.AUTO_APPLIED}`] = true;
+      update[`flags.${MODULE_ID}.${FLAGS.IMAGE}`] = pending.image.path;
+    }
     await document.update(update);
     log.debug(`completed deferred apply for "${document.name}"`);
   } catch (err) {
