@@ -10,7 +10,7 @@
  */
 
 import {
-  MODULE_ID, LIB_ID, SETTINGS, HOOK_PATH_CHANGED,
+  MODULE_ID, LIB_ID, SETTINGS, HOOK_PATH_CHANGED, LIBRARY_ICON,
 } from './constants.js';
 import { registerSettings, noteCurrentPath } from './settings.js';
 import {
@@ -188,7 +188,7 @@ Hooks.on('getSceneControlButtons', (controls) => {
   const tool = {
     name: 'stl-browser',
     title: 'STL.Browser.Title',
-    icon: 'fas fa-images',
+    icon: LIBRARY_ICON,
     button: true,
     visible: true,
     order: 100,
@@ -208,7 +208,7 @@ Hooks.on('getHeaderControlsApplicationV2', (app, controls) => {
   const actor = app?.document;
   if (!actor || actor.documentName !== 'Actor' || !operational()) return;
   controls.push({
-    icon: 'fas fa-images',
+    icon: LIBRARY_ICON,
     label: 'STL.Browser.OpenForActor',
     action: 'stlOpenBrowser',
     onClick: () => openBrowser({ actor }),
@@ -222,7 +222,7 @@ Hooks.on('getActorSheetHeaderButtons', (sheet, buttons) => {
   buttons.unshift({
     label: game.i18n.localize('STL.Browser.OpenForActor'),
     class: 'stl-open-browser',
-    icon: 'fas fa-images',
+    icon: LIBRARY_ICON,
     onclick: () => openBrowser({ actor }),
   });
 });
@@ -233,7 +233,7 @@ function registerTokenHudButton() {
   if (!addTokenHudButton) return;
   addTokenHudButton({
     cssClass: 'stl-hud-library',
-    icon: 'fas fa-images',
+    icon: LIBRARY_ICON,
     tooltip: game.i18n.localize('STL.Browser.OpenForActor'),
     condition: () => operational(),
     onClick: (actor) => openBrowser({ actor }),
@@ -253,7 +253,7 @@ function registerTokenHudButton() {
 function addActorContext(options) {
   options.push({
     name: game.i18n.localize('STL.Browser.OpenForActor'),
-    icon: '<i class="fas fa-images"></i>',
+    icon: `<i class="${LIBRARY_ICON}"></i>`,
     condition: () => operational(),
     callback: (li) => {
       const el = li?.dataset ? li : (li?.[0] ?? li?.currentTarget ?? null);

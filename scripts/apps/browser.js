@@ -14,7 +14,7 @@
  * bulk-imported art filterable when its filenames say nothing useful.
  */
 
-import { MODULE_ID, RING_MODES, SETTINGS } from '../constants.js';
+import { MODULE_ID, RING_MODES, SETTINGS, LIBRARY_ICON } from '../constants.js';
 import { get } from '../settings.js';
 import {
   categories, category, facets as allFacets, facetsFor, images as libraryImages,
@@ -38,7 +38,7 @@ export class TokenLibraryBrowser extends HandlebarsApplicationMixin(ApplicationV
   static DEFAULT_OPTIONS = {
     id: 'stl-browser',
     classes: ['stl', 'stl-window', 'stl-browser'],
-    window: { title: 'STL.Browser.Title', icon: 'fas fa-images', resizable: true },
+    window: { title: 'STL.Browser.Title', icon: LIBRARY_ICON, resizable: true },
     position: { width: 1120, height: 780 },
     actions: {
       selectCategory:  TokenLibraryBrowser.#onSelectCategory,

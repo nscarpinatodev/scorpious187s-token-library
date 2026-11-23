@@ -10,6 +10,13 @@ export const MODULE_TITLE = "Scorpious187's Token Library";
 export const LIB_ID = 'scorpious187s-lib';
 export const TOKENIZER_ID = 'tokenizer-2';
 
+/**
+ * The library's icon, wherever it can be opened from. Not `fa-images`:
+ * Tokenizer 2 puts that on the token HUD and the actor context menu too, so
+ * the two buttons were indistinguishable side by side.
+ */
+export const LIBRARY_ICON = 'fas fa-swatchbook';
+
 export const SETTINGS = Object.freeze({
   LIBRARY_PATH:   'libraryPath',
   LIBRARY_SOURCE: 'librarySource',
