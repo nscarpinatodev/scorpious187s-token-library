@@ -78,6 +78,32 @@ export class CategoryEditor extends HandlebarsApplicationMixin(ApplicationV2) {
     return this.#traits;
   }
 
+  /**
+   * Working copy of the category's own fields, as typed.
+   *
+   * Every trait action re-renders the window, and these used to be re-read
+   * from the saved category each time — so adding a trait or a value wiped a
+   * half-filled "new category" form back to blank.
+   * @type {{label: string, categoryId: string, names: string, creatureTypes: string}|null}
+   */
+  #details = null;
+
+  get details() {
+    if (!this.#details) {
+      const existing = this.categoryId ? category(this.categoryId) : null;
+      this.#details = {
+        label: existing?.label ?? '',
+        categoryId: this.categoryId ?? '',
+        names: (existing?.match.names ?? []).join(', '),
+        creatureTypes: (existing?.match.creatureTypes ?? []).join(', '),
+      };
+    }
+    return this.#details;
+  }
+
+  /** Text sitting in each trait's "new value" box, by row, kept across re-renders. */
+  #pending = new Map();
+
   get isNew() {
     return !this.categoryId;
   }
@@ -87,16 +113,14 @@ export class CategoryEditor extends HandlebarsApplicationMixin(ApplicationV2) {
 
     return {
       isNew: this.isNew,
-      categoryId: this.categoryId ?? '',
-      label: existing?.label ?? '',
-      names: (existing?.match.names ?? []).join(', '),
-      creatureTypes: (existing?.match.creatureTypes ?? []).join(', '),
+      ...this.details,
       imageCount: existing?.images.length ?? 0,
       readOnly: existing?.readOnly ?? false,
       facets: this.traits.map((trait, index) => ({
         ...trait,
         index,
         locked: trait.id === FRAMING_FACET,
+        pending: this.#pending.get(index) ?? '',
       })),
     };
   }
@@ -106,11 +130,23 @@ export class CategoryEditor extends HandlebarsApplicationMixin(ApplicationV2) {
     bindValueInputs(this.element);
   }
 
-  /** Pull typed-in ids and labels back into the working copy so re-renders do not lose them. */
+  /** Pull everything typed back into the working copy so re-renders do not lose it. */
   #syncFromForm() {
     const form = this.element;
     if (!form) return;
     const data = foundry.utils.expandObject(new foundry.applications.ux.FormDataExtended(form).object);
+
+    // categoryId only exists on a new category's form.
+    for (const key of ['label', 'categoryId', 'names', 'creatureTypes']) {
+      if (key in data) this.details[key] = String(data[key] ?? '');
+    }
+
+    // Unnamed boxes, so FormData never sees them.
+    this.#pending.clear();
+    for (const input of form.querySelectorAll('[data-new-value]')) {
+      if (input.value) this.#pending.set(Number(input.dataset.newValue), input.value);
+    }
+
     for (const [index, row] of Object.entries(data.facets ?? {})) {
       const trait = this.traits[Number(index)];
       if (!trait) continue;
@@ -135,6 +171,8 @@ export class CategoryEditor extends HandlebarsApplicationMixin(ApplicationV2) {
     for (const value of added) {
       if (!trait.values.includes(value)) trait.values.push(value);
     }
+    // Only this box is spent; any other half-typed value stays where it was.
+    this.#pending.delete(index);
     this.render();
   }
 

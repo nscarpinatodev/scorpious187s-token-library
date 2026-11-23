@@ -80,7 +80,7 @@
 
           {{#unless this.locked}}
             <div class="stl-facet-add">
-              <input type="text" data-new-value="{{this.index}}"
+              <input type="text" data-new-value="{{this.index}}" value="{{this.pending}}"
                      placeholder="{{localize 'STL.Category.NewValuePlaceholder'}}">
               <button type="button" data-action="addFacetValue" data-index="{{this.index}}">
                 <i class="fas fa-plus"></i> {{localize "STL.Category.AddValue"}}
