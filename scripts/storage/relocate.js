@@ -10,7 +10,7 @@
  */
 
 import { DIRS, RELOCATE_STATE_FILE, MANIFEST_FILE, MAX_TREE_DEPTH } from '../constants.js';
-import { root, source, join, framesDir, trimSlashes, basename } from './paths.js';
+import { root, source, join, framesDir, trimSlashes, basename, normalizeRoot } from './paths.js';
 import {
   ensureDir, browse, browseImages, copyFiles, readJson, uploadJson,
 } from './files.js';
@@ -112,7 +112,7 @@ async function planCopy(fromRoot, toRoot) {
 /**
  * Copy the library from one root to another.
  *
- * @param {string} fromRoot
+ * @param {string} previousRoot
  * @param {object} [options]
  * @param {(done: number, total: number) => void} [options.onProgress]
  * @param {() => boolean} [options.shouldStop]
@@ -121,9 +121,10 @@ async function planCopy(fromRoot, toRoot) {
  *        been edited at the new root since the move began. A fresh move copies
  *        everything, overwriting what is there, as it always has.
  */
-export async function relocate(fromRoot, { onProgress, shouldStop, resume = false } = {}) {
+export async function relocate(previousRoot, { onProgress, shouldStop, resume = false } = {}) {
+  const fromRoot = normalizeRoot(previousRoot);
   const toRoot = root();
-  if (trimSlashes(fromRoot) === trimSlashes(toRoot)) return { copied: [], failed: [] };
+  if (fromRoot === toRoot) return { copied: [], failed: [] };
 
   await ensureLibraryTree();
   const planned = await planCopy(fromRoot, toRoot);

@@ -174,8 +174,12 @@ export const MANIFEST_VERSION = 1;
  */
 export const MAX_TREE_DEPTH = 6;
 
-/** Marker file written after a relocation copy so it can resume after a reload. */
-export const RELOCATE_STATE_FILE = '.relocate-state.json';
+/**
+ * Marker file written after a relocation copy so it can resume after a reload.
+ * No leading dot: Foundry's web server answers 404 for dotfiles, so the marker
+ * could be written but never read back.
+ */
+export const RELOCATE_STATE_FILE = 'relocate-state.json';
 
 // ── Hooks we fire ────────────────────────────────────────────────────────────
 
@@ -189,6 +193,9 @@ export const HOOK_CHANGED = `${MODULE_ID}.changed`;
  * setting announces the change and main.js decides what to do about it.
  */
 export const HOOK_PATH_CHANGED = `${MODULE_ID}.libraryPathChanged`;
+
+/** Socket message telling the other clients that the manifest was saved. */
+export const SOCKET_MANIFEST_SAVED = 'manifestSaved';
 
 // ── Art packs ────────────────────────────────────────────────────────────────
 
@@ -208,7 +215,10 @@ export const ART_PACK_MANIFEST_FLAG = 'manifest';
 
 // ── Misc ─────────────────────────────────────────────────────────────────────
 
-export const IMAGE_EXTENSIONS = Object.freeze(['webp', 'png', 'jpg', 'jpeg', 'avif', 'svg']);
+/** Every image type Foundry lets a user upload, so nothing importable is skipped by a scan or a move. */
+export const IMAGE_EXTENSIONS = Object.freeze([
+  'webp', 'png', 'jpg', 'jpeg', 'avif', 'svg', 'gif', 'apng', 'bmp', 'tiff',
+]);
 
 /** Uploads are one HTTP POST each; keep concurrency modest so the server copes. */
 export const UPLOAD_CONCURRENCY = 4;

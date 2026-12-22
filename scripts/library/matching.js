@@ -13,8 +13,10 @@
 
 import { MODULE_ID, FLAGS } from '../constants.js';
 import { resolveCreatureType } from '../integrations/lib.js';
-import { category, categories, images, randomImage, tokenCount } from './index.js';
-import { slugify } from '../storage/paths.js';
+import {
+  category, categories, images, imageByPath, randomImage, relativise, tokenCount,
+} from './index.js';
+import { slugify, join, root } from '../storage/paths.js';
 
 /**
  * @typedef {object} Selection
@@ -25,15 +27,21 @@ import { slugify } from '../storage/paths.js';
  *           hand-picked in the browser, or null to roll from the facet filter.
  */
 
-/** Read the GM's saved selection off an actor, if any. */
+/** A saved image reference as a full path under the current library root. */
+function resolveSaved(file) {
+  const inLibrary = join(root(), file);
+  return imageByPath(inLibrary) ? inLibrary : file;
+}
+
+/** Read the GM's saved selection off an actor, if any, with full image paths. */
 export function savedSelection(actor) {
   const raw = actor?.getFlag?.(MODULE_ID, FLAGS.SELECTION);
   if (!raw?.categoryId) return null;
   return {
     categoryId: raw.categoryId,
     facets: raw.facets ?? {},
-    file: raw.file ?? null,
-    files: Array.isArray(raw.files) && raw.files.length ? raw.files : null,
+    file: raw.file ? resolveSaved(raw.file) : null,
+    files: Array.isArray(raw.files) && raw.files.length ? raw.files.map(resolveSaved) : null,
   };
 }
 
@@ -63,14 +71,17 @@ export function selectionPool(selection) {
  * The flag is replaced, never merged. setFlag() is a recursive update, so
  * writing `facets: {race: [...]}` over a saved `{race, gender}` kept gender —
  * a filter the GM had cleared went on restricting every future drop.
+ *
+ * Image paths are stored relative to the library root, so a selection survives
+ * the library being moved.
  */
 export async function saveSelection(actor, selection) {
   if (!selection) return actor.unsetFlag(MODULE_ID, FLAGS.SELECTION);
   const value = {
     categoryId: selection.categoryId,
     facets: selection.facets ?? {},
-    file: selection.file ?? null,
-    files: selection.files?.length ? [...selection.files] : null,
+    file: selection.file ? relativise(selection.file).file : null,
+    files: selection.files?.length ? selection.files.map(path => relativise(path).file) : null,
   };
 
   // v14 has an explicit replace operator; v13 gets the same result in two steps.
@@ -90,8 +101,9 @@ function nameTokens(name) {
 /**
  * Find the category that best fits an actor.
  *
- * Scoring keeps the strongest signal first so "Bandit Captain" resolves to the
- * `bandit` category rather than to whichever alias happens to be checked first.
+ * Scoring keeps the strongest signal first. Among names that contain an alias
+ * the earliest word wins, so "Bandit Captain" resolves to `bandit` rather than
+ * `captain`; at the same word the longer alias does.
  *
  * @param {Actor} actor
  * @returns {{category: object, score: number, reason: string}|null}
@@ -119,8 +131,10 @@ export function matchCategory(actor) {
         continue;
       }
       // Whole-word containment: "bandit-captain" contains "bandit".
-      if (`-${normalized}-`.includes(`-${alias}-`)) {
-        consider(cat, 60 + alias.length, `name contains "${alias}"`);
+      const at = `-${normalized}-`.indexOf(`-${alias}-`);
+      if (at !== -1) {
+        const wordsBefore = `-${normalized}-`.slice(0, at).split('-').length - 1;
+        consider(cat, 90 - Math.min(wordsBefore, 20) + Math.min(alias.length, 99) / 100, `name contains "${alias}"`);
         continue;
       }
       // Multi-word aliases still need to appear contiguously.

@@ -42,12 +42,17 @@ export function registerAutoApply() {
   Hooks.on('createToken', onCreateToken);
 }
 
-/** True when the prototype token is still on stock artwork. */
-function isDefaultArtwork(src) {
+/**
+ * True when the actor's prototype token is still on stock artwork — Foundry's,
+ * or the per-type icon a system such as PF2e gives its new actors.
+ */
+function isDefaultArtwork(actor) {
+  const src = actor.prototypeToken?.texture?.src;
   if (!src) return true;
   const defaults = new Set([
     CONST.DEFAULT_TOKEN,
     'icons/svg/mystery-man.svg',
+    actor.constructor.getDefaultArtwork?.(actor._source)?.texture?.src,
   ].filter(Boolean));
   return defaults.has(src);
 }
@@ -142,7 +147,7 @@ function chooseImage(actor, document) {
   if (!get(SETTINGS.AUTO_APPLY)) return null;
   if (actor.prototypeToken?.randomImg) return null;
   if (document.actorLink && !get(SETTINGS.AUTO_APPLY_LINKED)) return null;
-  if (!isDefaultArtwork(actor.prototypeToken?.texture?.src)) return null;
+  if (!isDefaultArtwork(actor)) return null;
 
   const matched = matchCategory(actor);
   if (!matched) return null;

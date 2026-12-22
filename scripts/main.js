@@ -7,7 +7,7 @@
  */
 
 import {
-  MODULE_ID, LIB_ID, SETTINGS, HOOK_PATH_CHANGED, LIBRARY_ICON,
+  MODULE_ID, LIB_ID, SETTINGS, HOOK_PATH_CHANGED, LIBRARY_ICON, SOCKET_MANIFEST_SAVED,
 } from './constants.js';
 import { registerSettings, noteCurrentPath } from './settings.js';
 import {
@@ -18,7 +18,7 @@ import { applyToActor, applyToTokens, ringMode } from './ring/apply.js';
 import { warmCache, invalidateCache, needsProcessing } from './ring/bake.js';
 import { ensureLibraryTree, resumeInterruptedRelocation, runWithProgress } from './storage/relocate.js';
 import { browseImages } from './storage/files.js';
-import { framesDir, source } from './storage/paths.js';
+import { framesDir, source, normalizeRoot } from './storage/paths.js';
 import { registerAutoApply } from './hooks/auto-apply.js';
 import { openBrowser, TokenLibraryBrowser } from './apps/browser.js';
 import { CategoryEditor } from './apps/category-editor.js';
@@ -27,7 +27,9 @@ import { ImportDialog } from './apps/import-dialog.js';
 import { openPromoteDialog, promotionTargets } from './apps/promote-dialog.js';
 import { canPromote, promoteToken } from './actors/promote.js';
 import { registerFrameSource, available as tokenizerAvailable } from './integrations/tokenizer2.js';
-import { registerHelpers, registerTheming, preloadTemplates, addTokenHudButton } from './integrations/lib.js';
+import {
+  registerHelpers, registerTheming, preloadTemplates, addTokenHudButton, makeSocketRouter,
+} from './integrations/lib.js';
 import { log } from './logger.js';
 
 /** Punch theme values through Foundry's high-specificity window chrome. */
@@ -89,6 +91,17 @@ Hooks.once('ready', async () => {
 
   noteCurrentPath();
 
+  // Another GM saved the manifest: rebuild, so this client is not showing (or
+  // editing) an outdated library.
+  makeSocketRouter(MODULE_ID, {
+    any: {
+      [SOCKET_MANIFEST_SAVED]: (payload, senderId) => {
+        if (!game.user.isGM || !game.users.get(senderId)?.isGM) return;
+        build().catch(err => log.error('rebuilding after a remote edit failed:', err));
+      },
+    },
+  });
+
   if (game.user.isGM) await ensureLibraryTree();
 
   await build();
@@ -147,20 +160,24 @@ Hooks.once('ready', async () => {
 
 /** Moving the library root means physically copying its contents. */
 Hooks.on(HOOK_PATH_CHANGED, async (newPath, previousPath) => {
-  if (!game.user.isGM || !previousPath || previousPath === newPath) return;
-  log.log(`library root changed: ${previousPath} → ${newPath}`);
-  await runWithProgress(previousPath);
+  // A blank setting means the default folder, so compare resolved roots.
+  if (!game.user.isGM || previousPath === null) return;
+  const from = normalizeRoot(previousPath);
+  const to = normalizeRoot(newPath);
+  if (from === to) return;
+  log.log(`library root changed: ${from} → ${to}`);
+  await runWithProgress(from);
   invalidateCache();
   await build();
 });
 
-/** A different frame, mask, mode, or format changes which variant files apply. */
+/** A different frame, mask, mode, size, or format changes which variant files apply. */
 Hooks.on('updateSetting', async (setting) => {
   if (!setting?.key?.startsWith(`${MODULE_ID}.`)) return;
   const key = setting.key.split('.').slice(1).join('.');
   const relevant = [
     SETTINGS.FRAME_SRC, SETTINGS.MASK_MODE, SETTINGS.RING_MASK, SETTINGS.SUBJECT_FIT,
-    SETTINGS.RING_MODE, SETTINGS.EXPORT_FORMAT,
+    SETTINGS.RING_MODE, SETTINGS.EXPORT_FORMAT, SETTINGS.EXPORT_SIZE,
   ];
   if (!relevant.includes(key)) return;
 

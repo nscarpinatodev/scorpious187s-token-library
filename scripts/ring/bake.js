@@ -20,7 +20,7 @@
 import { SETTINGS, RING_MODES, MASK_MODES, SUBJECT_FITS, COMPOSITE_VERSION } from '../constants.js';
 import { get } from '../settings.js';
 import {
-  bakedDir, frameIdFor, join, source, slugify, basename, decodePath, variantFilename,
+  bakedDir, frameIdFor, join, source, slugify, basename, decodePath, variantFilename, hash36,
 } from '../storage/paths.js';
 import { browse, uploadBlob } from '../storage/files.js';
 import { composite } from './compositor.js';
@@ -29,7 +29,7 @@ import { log } from '../logger.js';
 /** Directory listings keyed by variant directory, so we browse once per run. */
 const listingCache = new Map();
 
-/** Drop cached listings — call when the frame, mask, mode or format changes. */
+/** Drop cached listings — call when the frame, mask, mode, size or format changes. */
 export function invalidateCache() {
   listingCache.clear();
 }
@@ -86,8 +86,9 @@ export function maskMode() {
 /**
  * What processing the current settings call for.
  *
- * The id encodes every input that changes the output, so switching frame or
- * mask writes to a fresh directory instead of colliding with stale files.
+ * The id encodes every input that changes the output, so switching frame, mask
+ * or size writes to a fresh directory instead of colliding with stale files.
+ * Frame and mask carry a hash of their full path: two can share a filename.
  * @returns {Variant|null} null when the raw art can be used as-is.
  */
 export function currentVariant() {
@@ -99,13 +100,15 @@ export function currentVariant() {
   if (!frame && clip === MASK_MODES.NONE) return null;
 
   const maskPart = clip === MASK_MODES.IMAGE
-    ? `img-${slugify(basename(maskSrc()).replace(/\.\w+$/, '')) || 'mask'}`
+    ? `img-${slugify(basename(maskSrc()).replace(/\.\w+$/, '')) || 'mask'}-${hash36(maskSrc())}`
     : clip;
 
   const fit = subjectFit();
-  const parts = frame
-    ? [`frame-${frameIdFor(frame)}`, maskPart, fit, `v${COMPOSITE_VERSION}`]
-    : [`ring-${maskPart}`, fit, `v${COMPOSITE_VERSION}`];
+  const size = Number(get(SETTINGS.EXPORT_SIZE)) || 512;
+  const parts = [
+    ...(frame ? [`frame-${frameIdFor(frame)}-${hash36(frame)}`, maskPart] : [`ring-${maskPart}`]),
+    fit, size, `v${COMPOSITE_VERSION}`,
+  ];
   const labels = [frame ? basename(frame) : null, clip === MASK_MODES.IMAGE ? basename(maskSrc()) : clip]
     .filter(Boolean);
 

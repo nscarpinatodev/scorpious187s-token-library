@@ -19,7 +19,7 @@ import { MODULE_ID, FLAGS } from '../constants.js';
 import { imageByPath, allImages } from '../library/index.js';
 import { avatarUpdate } from '../ring/apply.js';
 import { currentVariant, variantPathFor } from '../ring/bake.js';
-import { decodePath, encodePath } from '../storage/paths.js';
+import { basename, decodePath, encodePath, variantFilename } from '../storage/paths.js';
 import { log } from '../logger.js';
 
 /**
@@ -49,18 +49,21 @@ export function canPromote(tokenDocument) {
 /**
  * The library image a placed token is showing, or null.
  *
- * The IMAGE flag answers it directly. Tokens placed before that flag existed
- * only have their texture, which is either the raw library art or a processed
+ * The IMAGE flag answers it, as long as the token still shows that image: the
+ * flag stays behind when a GM sets other art by hand. Its processed file is
+ * recognised by name, which holds whatever settings it was made under. Tokens
+ * placed before that flag existed only have their texture, which is either the raw library art or a processed
  * variant of it; the variant is matched under the current settings, so it is
  * found unless the frame or mask has changed since.
  * @param {TokenDocument} tokenDocument
  */
 export function libraryImageFor(tokenDocument) {
-  const flagged = imageByPath(tokenDocument.getFlag(MODULE_ID, FLAGS.IMAGE));
-  if (flagged) return flagged;
-
   const src = decodePath(tokenDocument.texture?.src ?? '');
   if (!src) return null;
+
+  const flagged = imageByPath(tokenDocument.getFlag(MODULE_ID, FLAGS.IMAGE));
+  if (flagged && ['webp', 'png'].some(ext => basename(src) === variantFilename(flagged.path, ext))) return flagged;
+
   const direct = imageByPath(src);
   if (direct) return direct;
 

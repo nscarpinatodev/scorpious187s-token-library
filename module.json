@@ -4,6 +4,7 @@
   "description": "A categorised, facet-tagged token art library you can grow from inside the game. Browse hundreds of token images by category and traits, apply them as random-image wildcards, and render them through Foundry's dynamic token ring or a baked frame of your choice. Portrait art is paired with its token art and applied to the actor's avatar. Images live in persistent storage that survives module updates.",
   "version": "0.1.0",
   "persistentStorage": true,
+  "socket": true,
   "esmodules": [
     "scripts/main.js"
   ],
