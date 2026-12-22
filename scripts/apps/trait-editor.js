@@ -17,7 +17,7 @@
 
 import { MODULE_ID, FRAMING_FACET } from '../constants.js';
 import {
-  facets as allFacets, facetUsage, draftOverlay, commit, ensureOverlayFacet,
+  facets as allFacets, facetUsage, commit, applyTraitEdits,
 } from '../library/index.js';
 import { slugify } from '../storage/paths.js';
 import { confirmDialog } from '../integrations/lib.js';
@@ -57,14 +57,14 @@ export class TraitEditor extends HandlebarsApplicationMixin(ApplicationV2) {
    * @type {Array<object>|null}
    */
   #traits = null;
+  /** The traits as the window opened, so saving writes only what was changed here. */
+  #original = [];
 
   get traits() {
-    this.#traits ??= allFacets().map(f => ({
-      id: f.id,
-      label: f.label,
-      values: [...f.values],
-      isNew: false,
-    }));
+    if (!this.#traits) {
+      this.#original = foundry.utils.deepClone(allFacets());
+      this.#traits = this.#original.map(f => ({ ...f, values: [...f.values], isNew: false }));
+    }
     return this.#traits;
   }
 
@@ -211,16 +211,7 @@ export class TraitEditor extends HandlebarsApplicationMixin(ApplicationV2) {
       keep.push({ ...trait, id });
     }
 
-    const draft = draftOverlay();
-    for (const trait of keep) {
-      const entry = ensureOverlayFacet(draft, trait.id, trait.label || trait.id);
-      entry.values = [...new Set(trait.values)];
-    }
-    // A trait dropped here has to go from the overlay too, or the next load
-    // would simply put it back.
-    draft.facets = draft.facets.filter(f => seen.has(f.id));
-
-    await commit(draft);
+    await commit(draft => applyTraitEdits(draft, this.#original, keep));
     log.log(`traits saved: ${keep.length} trait(s)`);
     ui.notifications?.info(game.i18n.format('STL.Traits.Saved', { count: keep.length }));
     await this.browser?.refresh();

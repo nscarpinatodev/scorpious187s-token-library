@@ -216,6 +216,7 @@
       </span>
 
       <div class="stl-action-buttons">
+        <span class="stl-target-name" data-tooltip="{{localize 'STL.Browser.TargetHint'}}">{{targetName}}</span>
         {{#if isGM}}
           <button type="button" data-action="addImages">
             <i class="fas fa-file-import"></i> {{localize "STL.Browser.AddImages"}}
@@ -227,7 +228,7 @@
           {{/if}}
         {{/if}}
         <button type="button" data-action="applyToTokens" {{#unless selectedTokens}}disabled{{/unless}}>
-          <i class="fas fa-bullseye"></i> {{localize "STL.Browser.ApplyToTokens"}} ({{selectedTokens}})
+          <i class="fas fa-bullseye"></i> {{localize "STL.Browser.ApplyToTokens"}} (<span class="stl-token-count">{{selectedTokens}}</span>)
         </button>
         <button type="button" class="stl-primary" data-action="applyToActor">
           <i class="fas fa-user-check"></i> {{localize "STL.Browser.ApplyToActor"}}

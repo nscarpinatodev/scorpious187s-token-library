@@ -388,6 +388,12 @@
   white-space: nowrap;
 }
 
+.stl-target-name {
+  align-self: center;
+  font-size: 0.8rem;
+  color: var(--stl-text-secondary);
+}
+
 .stl-action-buttons {
   display: flex;
   gap: 6px;

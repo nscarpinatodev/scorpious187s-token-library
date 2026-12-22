@@ -9,7 +9,7 @@
  */
 
 import { IMAGE_EXTENSIONS, UPLOAD_CONCURRENCY } from '../constants.js';
-import { join, basename, decodePath } from './paths.js';
+import { join, basename, decodePath, encodePath } from './paths.js';
 import { log } from '../logger.js';
 
 /** The FilePicker class, via the v13+ namespaced location with a fallback. */
@@ -99,14 +99,25 @@ export async function uploadJson(source, dir, filename, data) {
 }
 
 /**
+ * Read and parse a JSON file from a served path, telling "not there" apart from
+ * "could not be read".
+ * @returns {Promise<any|null>} null only when the file does not exist.
+ * @throws When the request fails or the contents are not valid JSON.
+ */
+export async function readJsonStrict(path) {
+  const response = await fetch(`${foundry.utils.getRoute(encodePath(path))}?t=${Date.now()}`);
+  if (response.status === 404) return null;
+  if (!response.ok) throw new Error(`fetch ${path} → ${response.status}`);
+  return response.json();
+}
+
+/**
  * Read and parse a JSON file from a served path.
  * @returns {Promise<object|null>} null when absent or unparseable.
  */
 export async function readJson(path) {
   try {
-    const response = await fetch(`${foundry.utils.getRoute(path)}?t=${Date.now()}`);
-    if (!response.ok) return null;
-    return await response.json();
+    return await readJsonStrict(path);
   } catch (err) {
     log.debug(`readJson("${path}") failed:`, err?.message ?? err);
     return null;
@@ -115,7 +126,7 @@ export async function readJson(path) {
 
 /** Fetch any served file as a Blob. */
 export async function readBlob(path) {
-  const response = await fetch(foundry.utils.getRoute(path));
+  const response = await fetch(foundry.utils.getRoute(encodePath(path)));
   if (!response.ok) throw new Error(`fetch ${path} → ${response.status}`);
   return response.blob();
 }

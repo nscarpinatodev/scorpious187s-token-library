@@ -14,7 +14,7 @@
  * bulk-imported art filterable when its filenames say nothing useful.
  */
 
-import { MODULE_ID, RING_MODES, SETTINGS, LIBRARY_ICON } from '../constants.js';
+import { MODULE_ID, RING_MODES, SETTINGS, LIBRARY_ICON, HOOK_CHANGED } from '../constants.js';
 import { get } from '../settings.js';
 import {
   categories, category, facets as allFacets, facetsFor, images as libraryImages,
@@ -92,6 +92,8 @@ export class TokenLibraryBrowser extends HandlebarsApplicationMixin(ApplicationV
   /** Hide categories with no art — useful once the starter set is seeded. */
   #hideEmpty = false;
   #visible = PAGE_SIZE;
+  /** Hooks held while the window is open: [name, id]. */
+  #hooks = [];
 
   get categoryId() {
     if (this.#categoryId && category(this.#categoryId)) return this.#categoryId;
@@ -114,6 +116,11 @@ export class TokenLibraryBrowser extends HandlebarsApplicationMixin(ApplicationV
     return categories()[0]?.id ?? null;
   }
 
+  /** What "Apply to Actor" writes to: the targeted actor, else the first selected token's. */
+  get targetActor() {
+    return this.actor ?? canvas?.tokens?.controlled?.[0]?.actor ?? null;
+  }
+
   /** The images the current category + filter select. */
   get matches() {
     return this.categoryId ? libraryImages(this.categoryId, this.#filter) : [];
@@ -133,7 +140,7 @@ export class TokenLibraryBrowser extends HandlebarsApplicationMixin(ApplicationV
 
     return {
       isGM: game.user.isGM,
-      actor: this.actor,
+      targetName: this.targetActor?.name ?? '',
       totalImages: imageCount(),
       thumbSize: Number(get(SETTINGS.THUMBNAIL_SIZE)) || 256,
       emptyCount: categories().filter(c => !tokenCount(c)).length,
@@ -231,13 +238,41 @@ export class TokenLibraryBrowser extends HandlebarsApplicationMixin(ApplicationV
     this.element.style.setProperty('--stl-thumb-size', `${context.thumbSize}px`);
   }
 
-  // ── Actions ────────────────────────────────────────────────────────────────
+  async _onFirstRender(context, options) {
+    await super._onFirstRender?.(context, options);
+    const listen = (name, fn) => this.#hooks.push([name, Hooks.on(name, fn)]);
+    listen('controlToken', () => this.#showTokenSelection());
+    // Covers edits made elsewhere, including by another GM.
+    listen(HOOK_CHANGED, () => this.render());
+  }
 
-  static #onSelectCategory(event, target) {
-    this.#categoryId = target.dataset.categoryId;
+  _onClose(options) {
+    super._onClose?.(options);
+    for (const [name, id] of this.#hooks.splice(0)) Hooks.off(name, id);
+  }
+
+  /** Bring the apply buttons in line with the canvas without redrawing the grid. */
+  #showTokenSelection() {
+    const count = canvas?.tokens?.controlled?.length ?? 0;
+    const button = this.element?.querySelector('[data-action="applyToTokens"]');
+    if (!button) return;
+    button.disabled = !count;
+    button.querySelector('.stl-token-count').textContent = count;
+    this.element.querySelector('.stl-target-name').textContent = this.targetActor?.name ?? '';
+  }
+
+  /** Move to another category, leaving behind everything chosen in this one. */
+  #switchCategory(categoryId) {
+    this.#categoryId = categoryId;
     this.#filter = {};
     this.#selection.clear();
     this.#tagDraft.clear();
+  }
+
+  // ── Actions ────────────────────────────────────────────────────────────────
+
+  static #onSelectCategory(event, target) {
+    this.#switchCategory(target.dataset.categoryId);
     this.#visible = PAGE_SIZE;
     this.render();
   }
@@ -413,7 +448,7 @@ export class TokenLibraryBrowser extends HandlebarsApplicationMixin(ApplicationV
   }
 
   static async #onApplyToActor() {
-    const actor = this.actor ?? canvas?.tokens?.controlled?.[0]?.actor;
+    const actor = this.targetActor;
     if (!actor) {
       ui.notifications?.warn(game.i18n.localize('STL.Warn.NoActor'));
       return;
@@ -533,7 +568,9 @@ export class TokenLibraryBrowser extends HandlebarsApplicationMixin(ApplicationV
 
   /** Called by the editors once they have committed a change. */
   async refresh(categoryId = null) {
-    if (categoryId) this.#categoryId = categoryId;
+    const next = categoryId ?? this.#categoryId;
+    // Also when the current one has just been removed.
+    if (next !== this.#categoryId || !category(next)) this.#switchCategory(next);
     this.#visible = PAGE_SIZE;
     this.render();
   }
@@ -572,7 +609,7 @@ let opening = false;
 
 export function openBrowser(options = {}) {
   if (instance?.rendered) {
-    if (options.actor) instance.actor = options.actor;
+    instance.actor = options.actor ?? null;
     instance.render(true);
     return instance;
   }

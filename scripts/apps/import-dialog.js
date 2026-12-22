@@ -10,14 +10,14 @@
  * values — that is how a GM grows the race list without opening JSON.
  */
 
-import { MODULE_ID, DIRS } from '../constants.js';
+import { MODULE_ID } from '../constants.js';
 import {
-  category, facets as allFacets, draftOverlay, commit,
+  category, facets as allFacets, commit, relativise,
   ensureOverlayCategory, ensureOverlayFacet,
 } from '../library/index.js';
 import { inferFacets, unknownTokens } from '../library/infer.js';
-import { uploadBlob, ensureDir } from '../storage/files.js';
-import { artDir, source, basename, join, decodePath } from '../storage/paths.js';
+import { browse, readBlob, uploadBlob } from '../storage/files.js';
+import { artDir, source, basename, decodePath } from '../storage/paths.js';
 import { available as tokenizerAvailable } from '../integrations/tokenizer2.js';
 import { log } from '../logger.js';
 
@@ -93,6 +93,14 @@ export class ImportDialog extends HandlebarsApplicationMixin(ApplicationV2) {
 
   _onRender(context, options) {
     super._onRender?.(context, options);
+
+    // Remembered as they are picked: any re-render redraws these from the map.
+    for (const select of this.element.querySelectorAll('select[name^="tokenFacet."]')) {
+      select.addEventListener('change', () => {
+        this.#tokenFacet.set(select.name.slice('tokenFacet.'.length), select.value);
+      });
+    }
+
     const drop = this.element.querySelector('.stl-dropzone');
     if (!drop) return;
 
@@ -173,46 +181,45 @@ export class ImportDialog extends HandlebarsApplicationMixin(ApplicationV2) {
     this.#busy = true;
     this.render();
 
+    let finished = false;
     try {
-      const draft = draftOverlay();
-
-      // New facet values first, so inference below can see them.
-      for (const token of this.#acceptedTokens) {
-        const facetId = this.#tokenFacet.get(token) ?? allFacets()[0]?.id;
-        if (!facetId) continue;
-        const facet = ensureOverlayFacet(draft, facetId);
-        if (!facet.values.includes(token)) facet.values.push(token);
+      // Uploads first: the manifest edit below has to be quick and synchronous.
+      const dir = artDir(this.categoryId);
+      const { files } = await browse(source(), dir);
+      const onDisk = new Map(files.map(path => [basename(path).toLowerCase(), path]));
+      const storedPaths = [];
+      for (const item of this.#queue) {
+        const storedPath = item.file ? await storeFile(dir, item.file, onDisk) : item.path;
+        if (storedPath) storedPaths.push(storedPath);
+        else log.warn(`could not upload ${item.file.name}`);
       }
 
-      const dir = artDir(this.categoryId);
-      await ensureDir(source(), dir);
-
-      const entry = ensureOverlayCategory(draft, this.categoryId);
-      const facetDefs = mergeFacetDefs(allFacets(), draft.facets);
-      let added = 0;
-
-      for (const item of this.#queue) {
-        let storedPath = item.path;
-
-        if (item.file) {
-          storedPath = await uploadBlob(source(), dir, item.file.name, item.file);
-          if (!storedPath) {
-            log.warn(`could not upload ${item.file.name}`);
-            continue;
-          }
+      const added = await commit((draft) => {
+        // New facet values first, so inference below can see them.
+        for (const token of this.#acceptedTokens) {
+          const facetId = this.#tokenFacet.get(token) ?? allFacets()[0]?.id;
+          if (!facetId) continue;
+          const facet = ensureOverlayFacet(draft, facetId);
+          if (!facet.values.includes(token)) facet.values.push(token);
         }
 
-        const location = describeLocation(storedPath, this.categoryId);
-        if (entry.images.some(image => image.file === location.file)) continue;
+        const entry = ensureOverlayCategory(draft, this.categoryId);
+        const facetDefs = mergeFacetDefs(allFacets(), draft.facets);
+        let count = 0;
 
-        entry.images.push({
-          ...location,
-          facets: inferFacets(basename(storedPath), facetDefs),
-        });
-        added++;
-      }
+        for (const storedPath of storedPaths) {
+          const location = relativise(storedPath);
+          const existing = entry.images.find(image => image.file === location.file);
+          if (existing && !existing.removed) continue;
 
-      await commit(draft);
+          // Adding a removed image again is how a GM asks for it back.
+          if (existing) delete existing.removed;
+          else entry.images.push({ ...location, facets: inferFacets(basename(storedPath), facetDefs) });
+          count++;
+        }
+        return count;
+      });
+      finished = true;
       this.#queue = [];
       this.#acceptedTokens.clear();
 
@@ -222,22 +229,40 @@ export class ImportDialog extends HandlebarsApplicationMixin(ApplicationV2) {
       this.close();
     } finally {
       this.#busy = false;
+      // The window stays open on a failure, so give the button back.
+      if (!finished) this.render();
     }
   }
 }
 
 /**
- * Manifest `file` entries are normally relative to the library root. Art the GM
- * linked from elsewhere in the data directory has no meaningful relative form,
- * so it is stored absolute and flagged `external` — guessing from the path
- * shape would break the moment someone names a folder "art".
+ * Upload a file without ever replacing different art of the same name: Foundry
+ * overwrites images silently. A taken name gets a number, unless the file there
+ * is the same picture, which is then used as it is.
+ *
+ * @param {string} dir
+ * @param {File} file
+ * @param {Map<string, string>} onDisk Lowercased filename → path; updated here.
+ * @returns {Promise<string|null>} The stored path, or null on failure.
  */
-function describeLocation(storedPath, categoryId) {
-  const dir = artDir(categoryId);
-  if (storedPath.startsWith(`${dir}/`)) {
-    return { file: join(DIRS.ART, categoryId, basename(storedPath)), external: false };
+async function storeFile(dir, file, onDisk) {
+  let name = file.name;
+  for (let n = 2; onDisk.has(name.toLowerCase()); n++) {
+    const existing = onDisk.get(name.toLowerCase());
+    if (await sameContents(existing, file)) return existing;
+    name = file.name.replace(/(\.\w+)?$/, `-${n}$1`);
   }
-  return { file: storedPath, external: true };
+  const path = await uploadBlob(source(), dir, name, file);
+  if (path) onDisk.set(name.toLowerCase(), path);
+  return path;
+}
+
+/** Whether a stored file holds exactly the same bytes. Unreadable counts as different. */
+async function sameContents(path, file) {
+  const stored = await readBlob(path).catch(() => null);
+  if (stored?.size !== file.size) return false;
+  const [a, b] = await Promise.all([stored, file].map(async blob => new Uint8Array(await blob.arrayBuffer())));
+  return a.every((byte, i) => byte === b[i]);
 }
 
 /** Union of the live facets and any the draft just introduced. */

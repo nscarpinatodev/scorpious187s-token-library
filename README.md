@@ -244,7 +244,7 @@ Both modes therefore write a processed file per image, under
 `baked/<variantId>/`. Applying a whole filtered set needs a one-time **Process
 Set** pass; the browser tells you when that is pending.
 
-The variant id encodes the frame and clipping settings, so changing either
+The variant id encodes the frame, clipping and size settings, so changing any
 writes to a fresh directory rather than colliding with stale output. These files
 are pure cache — deleting `baked/` only costs a re-run, and is the way to force
 everything to regenerate.
@@ -253,13 +253,13 @@ everything to regenerate.
 
 1. **A selection you saved in the browser.** Always wins.
 2. **A category match**, for actors you never configured — name aliases first,
-   then whole-word containment (so `Bandit Captain` finds the `bandit`
-   category), then creature type. Only applies to actors still using default
+   then whole-word containment, earliest word first (so `Bandit Captain` finds
+   the `bandit` category), then creature type. Only applies to actors still using default
    token artwork, so deliberate portraits are never overwritten.
 3. **Nothing.** The token is left alone.
 
-In **frame** mode, when a filter happens to select every image in a single
-folder, the actor gets a native Foundry wildcard (`randomImg`), which keeps
+In **frame** mode, when a filter selects exactly the files in a single folder,
+the actor gets a native Foundry wildcard (`randomImg`), which keeps
 working even if this module is later disabled. Arbitrary trait filters have no
 glob equivalent, so those are stored on the actor and rolled at token-creation
 time instead.
@@ -303,6 +303,9 @@ files, so the image files stay in your data folder — they are simply no longer
 part of the library, and the folder scan will not pick them up again. **Restore
 Removed** brings a category's removed images back; deleting the files for real
 is a job for your file manager.
+
+Removing a category works the same way: its folder stays on disk and is skipped.
+Adding a category with the same id brings it back, with the tags it had.
 
 ## Encoding new art
 

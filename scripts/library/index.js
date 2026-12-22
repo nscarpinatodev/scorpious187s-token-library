@@ -7,8 +7,10 @@
  * never touches storage directly.
  */
 
-import { HOOK_CHANGED, HOOK_READY, DIRS, MAX_TREE_DEPTH, FRAMING, FRAMING_FACET } from '../constants.js';
-import { loadSources, saveOverlay, defaultManifest } from '../storage/manifest.js';
+import {
+  MODULE_ID, HOOK_CHANGED, HOOK_READY, SOCKET_MANIFEST_SAVED, DIRS, MAX_TREE_DEPTH, FRAMING, FRAMING_FACET,
+} from '../constants.js';
+import { loadSources, loadOverlay, saveOverlay } from '../storage/manifest.js';
 import { browse, browseImages } from '../storage/files.js';
 import { source, join, basename, slugify, decodePath, root as libraryRoot } from '../storage/paths.js';
 import { inferFacets } from './infer.js';
@@ -43,8 +45,6 @@ let state = {
   built: false,
   facets: /** @type {Array<{id: string, label: string, values: string[]}>} */ ([]),
   categories: /** @type {Map<string, LibraryCategory>} */ (new Map()),
-  /** The writable overlay, kept in memory so edits do not need a re-read. */
-  overlay: defaultManifest(),
 };
 
 // ── Queries ──────────────────────────────────────────────────────────────────
@@ -264,8 +264,10 @@ export async function build({ scan = true } = {}) {
   // records has to be known before earlier sources — and the directory scan —
   // get a chance to add the image back.
   const removed = new Set();
+  const removedCategories = new Set();
   for (const src of sources) {
     for (const c of src.manifest.categories) {
+      if (c.removed && !src.readOnly) removedCategories.add(c.id);
       for (const image of c.images) {
         if (image.removed) removed.add(resolveImagePath(src.root, image));
       }
@@ -273,8 +275,6 @@ export async function build({ scan = true } = {}) {
   }
 
   for (const src of sources) {
-    if (!src.readOnly) state.overlay = src.manifest;
-
     for (const f of src.manifest.facets) {
       const existing = facetMap.get(f.id);
       if (!existing) facetMap.set(f.id, { id: f.id, label: f.label, values: [...f.values] });
@@ -285,6 +285,7 @@ export async function build({ scan = true } = {}) {
     }
 
     for (const c of src.manifest.categories) {
+      if (removedCategories.has(c.id)) continue;
       const existing = categoryMap.get(c.id) ?? {
         id: c.id, label: c.label, match: { names: [], creatureTypes: [] },
         images: [], removed: [], readOnly: true,
@@ -321,7 +322,7 @@ export async function build({ scan = true } = {}) {
   state.facets = [...facetMap.values()];
   state.categories = categoryMap;
 
-  if (scan) await scanArtDirectories(sources, removed);
+  if (scan) await scanArtDirectories(sources, removed, removedCategories);
 
   for (const cat of state.categories.values()) {
     cat.images.sort((a, b) => a.filename.localeCompare(b.filename, undefined, { numeric: true }));
@@ -350,7 +351,7 @@ export async function build({ scan = true } = {}) {
  * This is the cheap way to tag a generated batch: sort on export, and the
  * library reads the sorting.
  */
-async function scanArtDirectories(sources, removed = new Set()) {
+async function scanArtDirectories(sources, removed = new Set(), removedCategories = new Set()) {
   const scanRoots = [
     { id: 'overlay', root: libraryRoot(), readOnly: false, source: source() },
     // Art packs are modules, so they always live in the "data" bucket even when
@@ -365,7 +366,7 @@ async function scanArtDirectories(sources, removed = new Set()) {
 
     for (const dir of dirs) {
       const categoryId = slugify(basename(dir));
-      if (!categoryId) continue;
+      if (!categoryId || removedCategories.has(categoryId)) continue;
 
       let cat = state.categories.get(categoryId);
       if (!cat) {
@@ -490,28 +491,38 @@ function titleCase(value) {
 // All edits go to the writable overlay and then rebuild. The overlay is the
 // only thing we ever persist; art-pack manifests stay untouched.
 
-/** The current overlay manifest (a live reference — clone before mutating). */
-export function overlay() {
-  return state.overlay;
-}
-
 /**
- * Persist the overlay and rebuild the index.
+ * Apply an edit to the overlay, persist it and rebuild the index.
  *
- * Throws when the write fails. Carrying on would rebuild from the old file on
- * disk, so the edit vanished while every caller reported success — and an
- * editor's form handler only stays open on a throw.
+ * The edit runs against the manifest as it is on disk right now, not a copy
+ * taken earlier: another GM may have saved since, and writing back an old copy
+ * erased their changes. Keep edits synchronous, and do slow work such as
+ * uploads before calling this.
+ *
+ * Throws when the manifest cannot be read or written. Carrying on would rebuild
+ * from the old file on disk, so the edit vanished while every caller reported
+ * success — and an editor's form handler only stays open on a throw.
+ *
+ * @template T
+ * @param {(manifest: object) => T} edit Mutates the manifest. Returning false
+ *        means there was nothing to change, and nothing is saved.
+ * @returns {Promise<T>} Whatever the edit returned.
  */
-export async function commit(manifest) {
+export async function commit(edit) {
+  const manifest = await loadOverlay();
+  const result = edit(manifest);
+  if (result === false) return result;
   const saved = await saveOverlay(manifest);
   if (!saved) throw new Error(game.i18n.localize('STL.Warn.SaveFailed'));
-  state.overlay = manifest;
+  game.socket?.emit(`module.${MODULE_ID}`, { type: SOCKET_MANIFEST_SAVED });
   await build();
+  return result;
 }
 
 /**
  * Ensure the overlay has a category entry, so directory-scanned categories can
- * be edited. Returns the overlay category object.
+ * be edited. Returns the overlay category object. A removed category that is
+ * written to again comes back, with the tags it had.
  */
 export function ensureOverlayCategory(manifest, categoryId) {
   let entry = manifest.categories.find(c => c.id === categoryId);
@@ -528,6 +539,7 @@ export function ensureOverlayCategory(manifest, categoryId) {
     };
     manifest.categories.push(entry);
   }
+  delete entry.removed;
   return entry;
 }
 
@@ -542,9 +554,36 @@ export function ensureOverlayFacet(manifest, facetId, label = null) {
   return entry;
 }
 
-/** Deep clone of the overlay, safe to mutate before commit(). */
-export function draftOverlay() {
-  return foundry.utils.deepClone(state.overlay);
+/**
+ * Write a trait window's changes into the overlay.
+ *
+ * Only what changed between `before` and `after` is applied. Writing the
+ * window's whole list back dropped every trait and value added elsewhere (an
+ * import, the other editor, another GM) while it was open.
+ *
+ * @param {object} manifest
+ * @param {Array<{id: string, label: string, values: string[]}>} before The traits as the window opened.
+ * @param {Array<{id: string, label: string, values: string[], isNew: boolean}>} after
+ */
+export function applyTraitEdits(manifest, before, after) {
+  const originals = new Map(before.map(f => [f.id, f]));
+  const kept = new Set(after.filter(t => !t.isNew).map(t => t.id));
+  // A trait dropped in the window has to go from the overlay too, or the next
+  // load would simply put it back.
+  manifest.facets = manifest.facets.filter(f => !originals.has(f.id) || kept.has(f.id));
+
+  for (const trait of after) {
+    const original = trait.isNew ? null : originals.get(trait.id);
+    const label = trait.label || trait.id;
+    const relabelled = label !== original?.label;
+    const added = trait.values.filter(v => !original?.values.includes(v));
+    const dropped = (original?.values ?? []).filter(v => !trait.values.includes(v));
+    if (!relabelled && !added.length && !dropped.length) continue;
+
+    const known = manifest.facets.some(f => f.id === trait.id);
+    const entry = ensureOverlayFacet(manifest, trait.id, relabelled || !known ? label : null);
+    entry.values = [...new Set([...entry.values.filter(v => !dropped.includes(v)), ...added])];
+  }
 }
 
 /**
@@ -569,45 +608,45 @@ export async function setImageFacets(categoryId, paths, assignments) {
   const cat = category(categoryId);
   if (!cat || !paths.length) return { tagged: 0, skipped: 0 };
 
-  const draft = draftOverlay();
-  const entry = ensureOverlayCategory(draft, categoryId);
   const targets = new Set(paths);
 
-  // Any new value must exist on its trait, or the filter chips will not offer it.
-  for (const [facetId, values] of Object.entries(assignments)) {
-    if (!values?.length) continue;
-    const facet = ensureOverlayFacet(draft, facetId);
-    for (const value of values) {
-      if (!facet.values.includes(value)) facet.values.push(value);
-    }
-  }
+  return commit((draft) => {
+    const entry = ensureOverlayCategory(draft, categoryId);
 
-  let tagged = 0;
-  let skipped = 0;
-  for (const image of cat.images) {
-    if (!targets.has(image.path)) continue;
-    // Art-pack images are not ours to rewrite.
-    if (image.readOnly) {
-      skipped++;
-      continue;
-    }
-    const record = overlayRecordFor(entry, image);
+    // Any new value must exist on its trait, or the filter chips will not offer it.
     for (const [facetId, values] of Object.entries(assignments)) {
-      if (values?.length) record.facets[facetId] = [...new Set(values)];
-      else delete record.facets[facetId];
+      if (!values?.length) continue;
+      const facet = ensureOverlayFacet(draft, facetId);
+      for (const value of values) {
+        if (!facet.values.includes(value)) facet.values.push(value);
+      }
     }
-    tagged++;
-  }
 
-  await commit(draft);
-  return { tagged, skipped };
+    let tagged = 0;
+    let skipped = 0;
+    for (const image of cat.images) {
+      if (!targets.has(image.path)) continue;
+      // Art-pack images are not ours to rewrite.
+      if (image.readOnly) {
+        skipped++;
+        continue;
+      }
+      const record = overlayRecordFor(entry, image);
+      for (const [facetId, values] of Object.entries(assignments)) {
+        if (values?.length) record.facets[facetId] = [...new Set(values)];
+        else delete record.facets[facetId];
+      }
+      tagged++;
+    }
+    return { tagged, skipped };
+  });
 }
 
 /**
  * How an image path is written into the overlay manifest: relative to the
  * library root where possible, absolute and flagged external otherwise.
  */
-function relativise(path) {
+export function relativise(path) {
   const prefix = `${libraryRoot()}/`;
   return path.startsWith(prefix)
     ? { file: path.slice(prefix.length), external: false }
@@ -616,9 +655,11 @@ function relativise(path) {
 
 /** Find or create this image's entry in an overlay category. */
 function overlayRecordFor(entry, image) {
-  const { file, external } = relativise(image.path);
-  let record = entry.images.find(i => i.file === file);
+  // Matched by resolved path, the way build() does: an older import could store
+  // art from inside the library as external, and a second entry would be ignored.
+  let record = entry.images.find(i => resolveImagePath(libraryRoot(), i) === image.path);
   if (!record) {
+    const { file, external } = relativise(image.path);
     record = { file, external, facets: { ...image.facets } };
     entry.images.push(record);
   }
@@ -643,35 +684,25 @@ export async function removeImages(categoryId, paths) {
   const cat = category(categoryId);
   if (!cat || !paths.length) return;
 
-  const draft = draftOverlay();
-  const entry = ensureOverlayCategory(draft, categoryId);
   const targets = new Set(paths);
-
-  for (const image of cat.images) {
-    if (!targets.has(image.path)) continue;
-    overlayRecordFor(entry, image).removed = true;
-  }
-
-  await commit(draft);
+  await commit((draft) => {
+    const entry = ensureOverlayCategory(draft, categoryId);
+    for (const image of cat.images) {
+      if (!targets.has(image.path)) continue;
+      overlayRecordFor(entry, image).removed = true;
+    }
+  });
   log.log(`removed ${paths.length} image(s) from "${categoryId}" (files left on disk)`);
 }
 
 /** Bring back everything previously removed from a category. */
 export async function restoreRemoved(categoryId) {
-  const draft = draftOverlay();
-  const entry = draft.categories.find(c => c.id === categoryId);
-  if (!entry) return;
-
-  let restored = 0;
-  for (const record of entry.images) {
-    if (!record.removed) continue;
-    delete record.removed;
-    restored++;
-  }
-  if (!restored) return;
-
-  await commit(draft);
-  log.log(`restored ${restored} removed image(s) in "${categoryId}"`);
+  const restored = await commit((draft) => {
+    const records = draft.categories.find(c => c.id === categoryId)?.images.filter(i => i.removed) ?? [];
+    for (const record of records) delete record.removed;
+    return records.length || false;
+  });
+  if (restored) log.log(`restored ${restored} removed image(s) in "${categoryId}"`);
 }
 
 /**
@@ -686,37 +717,35 @@ export async function restoreRemoved(categoryId) {
  */
 export async function seedDefaults() {
   const { DEFAULT_CATEGORIES, DEFAULT_FACETS } = await import('../data/default-categories.js');
-  const draft = draftOverlay();
-
   let addedCategories = 0;
   let addedFacets = 0;
 
-  for (const facet of DEFAULT_FACETS) {
-    const entry = ensureOverlayFacet(draft, facet.id, facet.label);
-    for (const value of facet.values) {
-      if (!entry.values.includes(value)) {
-        entry.values.push(value);
-        addedFacets++;
+  await commit((draft) => {
+    for (const facet of DEFAULT_FACETS) {
+      const entry = ensureOverlayFacet(draft, facet.id, facet.label);
+      for (const value of facet.values) {
+        if (!entry.values.includes(value)) {
+          entry.values.push(value);
+          addedFacets++;
+        }
       }
     }
-  }
 
-  for (const preset of DEFAULT_CATEGORIES) {
-    const known = category(preset.id);
-    const entry = ensureOverlayCategory(draft, preset.id);
-    if (!known) {
-      entry.label = preset.label;
-      addedCategories++;
+    for (const preset of DEFAULT_CATEGORIES) {
+      const known = category(preset.id);
+      const entry = ensureOverlayCategory(draft, preset.id);
+      if (!known) {
+        entry.label = preset.label;
+        addedCategories++;
+      }
+      for (const name of preset.names) {
+        if (!entry.match.names.includes(name)) entry.match.names.push(name);
+      }
+      for (const type of preset.creatureTypes ?? []) {
+        if (!entry.match.creatureTypes.includes(type)) entry.match.creatureTypes.push(type);
+      }
     }
-    for (const name of preset.names) {
-      if (!entry.match.names.includes(name)) entry.match.names.push(name);
-    }
-    for (const type of preset.creatureTypes ?? []) {
-      if (!entry.match.creatureTypes.includes(type)) entry.match.creatureTypes.push(type);
-    }
-  }
-
-  await commit(draft);
+  });
   log.log(`seeded defaults: ${addedCategories} new categories, ${addedFacets} new trait values`);
   return { categories: addedCategories, facets: addedFacets };
 }

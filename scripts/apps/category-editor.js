@@ -3,8 +3,8 @@
  *
  * Covers both "add new categories" and "add new races": a race is just a value
  * of the `race` facet, so one editor handles any trait dimension the GM wants
- * to filter on. Edits are made against a working copy of the overlay manifest
- * and only committed on save.
+ * to filter on. Edits are made against a working copy and only committed on
+ * save.
  *
  * The trait section follows the trait editor's rules: an existing trait's id
  * is fixed, because images are tagged against it and renaming it here would
@@ -14,8 +14,7 @@
 
 import { MODULE_ID, FRAMING_FACET } from '../constants.js';
 import {
-  category, facets as allFacets, draftOverlay, commit,
-  ensureOverlayCategory, ensureOverlayFacet,
+  category, facets as allFacets, commit, applyTraitEdits, ensureOverlayCategory,
 } from '../library/index.js';
 import { ensureDir } from '../storage/files.js';
 import { artDir, source, slugify } from '../storage/paths.js';
@@ -56,25 +55,20 @@ export class CategoryEditor extends HandlebarsApplicationMixin(ApplicationV2) {
     this.browser = options.browser ?? null;
   }
 
-  /** @type {object|null} Working copy of the overlay manifest. */
-  #draft = null;
-
-  get draft() {
-    this.#draft ??= draftOverlay();
-    return this.#draft;
-  }
-
   /**
    * Working copy of the traits: `[{ id, label, values, isNew }]`.
    * Seeded from the live traits, which include any an art pack contributed.
    * @type {Array<object>|null}
    */
   #traits = null;
+  /** The traits as the window opened, so saving writes only what was changed here. */
+  #original = [];
 
   get traits() {
-    this.#traits ??= allFacets().map(f => ({
-      id: f.id, label: f.label, values: [...f.values], isNew: false,
-    }));
+    if (!this.#traits) {
+      this.#original = foundry.utils.deepClone(allFacets());
+      this.#traits = this.#original.map(f => ({ ...f, values: [...f.values], isNew: false }));
+    }
     return this.#traits;
   }
 
@@ -196,16 +190,16 @@ export class CategoryEditor extends HandlebarsApplicationMixin(ApplicationV2) {
     );
     if (!confirmed) return;
 
-    const draft = this.draft;
-    draft.categories = draft.categories.filter(c => c.id !== this.categoryId);
     // An action, not the form handler, so nothing upstream reports a failure.
     try {
-      await commit(draft);
+      // Recorded rather than dropped: the folder is still on disk, and the scan
+      // would bring the category straight back without its tags.
+      await commit((draft) => { ensureOverlayCategory(draft, this.categoryId).removed = true; });
     } catch (err) {
       ui.notifications?.error(err?.message ?? String(err));
       return;
     }
-    log.log(`category "${this.categoryId}" removed from the manifest (files left on disk)`);
+    log.log(`category "${this.categoryId}" removed from the library (files left on disk)`);
     await this.browser?.refresh();
     this.close();
   }
@@ -216,7 +210,6 @@ export class CategoryEditor extends HandlebarsApplicationMixin(ApplicationV2) {
   static async #onSubmit(event, form, formData) {
     this.#syncFromForm();
     const data = foundry.utils.expandObject(formData.object);
-    const draft = this.draft;
 
     const label = String(data.label ?? '').trim();
     const id = this.categoryId ?? slugify(data.categoryId || label);
@@ -244,19 +237,15 @@ export class CategoryEditor extends HandlebarsApplicationMixin(ApplicationV2) {
       seen.add(trait.id);
     }
 
-    // Facets first, so a category saved alongside a brand-new race value sees it.
-    for (const trait of this.traits) {
-      if (!trait.id) continue;
-      const entry = ensureOverlayFacet(draft, trait.id, trait.label || trait.id);
-      entry.values = [...new Set(trait.values)];
-    }
+    await commit((draft) => {
+      // Facets first, so a category saved alongside a brand-new race value sees it.
+      applyTraitEdits(draft, this.#original, this.traits.filter(t => t.id));
 
-    const entry = ensureOverlayCategory(draft, id);
-    entry.label = label || entry.label;
-    entry.match.names = splitList(data.names);
-    entry.match.creatureTypes = splitList(data.creatureTypes);
-
-    await commit(draft);
+      const entry = ensureOverlayCategory(draft, id);
+      entry.label = label || entry.label;
+      entry.match.names = splitList(data.names);
+      entry.match.creatureTypes = splitList(data.creatureTypes);
+    });
 
     // Give a brand-new category somewhere for its art to land.
     if (this.isNew) await ensureDir(source(), artDir(id));
