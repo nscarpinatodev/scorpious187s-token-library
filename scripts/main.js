@@ -2,11 +2,8 @@
  * Scorpious187's Token Library — entry point.
  * Foundry VTT v13/v14.
  *
- * Follows the family's init/ready shape rather than the lib's registerModule()
- * bootstrap: the lib publishes its API from inside its own init hook, so it is
- * not reachable at module-evaluation time, which is when registerModule() would
- * have to run. Reading `game.modules.get(LIB_ID).api` from our init works
- * because Foundry loads declared dependencies first.
+ * Follows the family's init/ready shape. The library's code is imported
+ * through integrations/lib.js.
  */
 
 import {
@@ -30,7 +27,7 @@ import { ImportDialog } from './apps/import-dialog.js';
 import { openPromoteDialog, promotionTargets } from './apps/promote-dialog.js';
 import { canPromote, promoteToken } from './actors/promote.js';
 import { registerFrameSource, available as tokenizerAvailable } from './integrations/tokenizer2.js';
-import { libApi } from './integrations/lib.js';
+import { registerHelpers, registerTheming, preloadTemplates, addTokenHudButton } from './integrations/lib.js';
 import { log } from './logger.js';
 
 /** Punch theme values through Foundry's high-specificity window chrome. */
@@ -58,8 +55,7 @@ function operational() {
 // ── Init ─────────────────────────────────────────────────────────────────────
 
 Hooks.once('init', () => {
-  const lib = libApi();
-  if (!lib) {
+  if (!game.modules.get(LIB_ID)?.active) {
     libMissing = true;
     Hooks.once('ready', () => ui.notifications.error(
       `${MODULE_ID} requires the "Scorpious187's Module Library" (${LIB_ID}) module. `
@@ -68,9 +64,9 @@ Hooks.once('init', () => {
   }
 
   registerSettings();
-  lib.utils.registerHelpers('stl');
+  registerHelpers('stl');
 
-  lib.theming.register({
+  registerTheming({
     moduleId: MODULE_ID,
     prefix: '--stl-',
     windowClass: 'stl-window',
@@ -86,8 +82,7 @@ Hooks.once('init', () => {
 Hooks.once('ready', async () => {
   if (libMissing) return;
 
-  const lib = libApi();
-  await lib.utils.preloadTemplates(MODULE_ID, [
+  await preloadTemplates(MODULE_ID, [
     'browser.hbs', 'category-editor.hbs', 'trait-editor.hbs', 'import-dialog.hbs',
     'bake-progress.hbs',
   ]);
@@ -229,8 +224,6 @@ Hooks.on('getActorSheetHeaderButtons', (sheet, buttons) => {
 
 /** Token HUD button, using the lib's version-normalised injector. */
 function registerTokenHudButton() {
-  const addTokenHudButton = libApi()?.utils?.addTokenHudButton;
-  if (!addTokenHudButton) return;
   addTokenHudButton({
     cssClass: 'stl-hud-library',
     icon: LIBRARY_ICON,

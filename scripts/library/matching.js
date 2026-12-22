@@ -12,7 +12,7 @@
  */
 
 import { MODULE_ID, FLAGS } from '../constants.js';
-import { libApi } from '../integrations/lib.js';
+import { resolveCreatureType } from '../integrations/lib.js';
 import { category, categories, images, randomImage, tokenCount } from './index.js';
 import { slugify } from '../storage/paths.js';
 
@@ -137,7 +137,7 @@ export function matchCategory(actor) {
   if (best) return best;
 
   // Last resort: creature type, via the lib's per-system resolver.
-  const creatureType = slugify(libApi()?.systems?.resolveCreatureType?.(actor) ?? '');
+  const creatureType = slugify(resolveCreatureType(actor) ?? '');
   if (creatureType) {
     for (const cat of categories()) {
       if (!tokenCount(cat)) continue;
