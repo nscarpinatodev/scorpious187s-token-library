@@ -12,10 +12,9 @@ import { IMAGE_EXTENSIONS, UPLOAD_CONCURRENCY } from '../constants.js';
 import { join, basename, decodePath, encodePath } from './paths.js';
 import { log } from '../logger.js';
 
-/** The FilePicker class, via the v13+ namespaced location with a fallback. */
+/** The configured FilePicker class. */
 function picker() {
-  return foundry.applications?.apps?.FilePicker?.implementation
-    ?? globalThis.FilePicker;
+  return foundry.applications.apps.FilePicker.implementation;
 }
 
 /**

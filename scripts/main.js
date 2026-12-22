@@ -1,6 +1,6 @@
 /**
  * Scorpious187's Token Library — entry point.
- * Foundry VTT v13/v14.
+ * Foundry VTT v14.
  *
  * Follows the family's init/ready shape. The library's code is imported
  * through integrations/lib.js.
@@ -207,15 +207,10 @@ Hooks.on('getSceneControlButtons', (controls) => {
     onChange: () => openBrowser(),
   };
 
-  // v13 reshaped controls from an array into a record of control groups.
-  if (Array.isArray(controls)) {
-    controls.find(c => c.name === 'token' || c.name === 'tokens')?.tools.push(tool);
-  } else if (controls.tokens) {
-    controls.tokens.tools[tool.name] = tool;
-  }
+  if (controls.tokens) controls.tokens.tools[tool.name] = tool;
 });
 
-/** Header control on ApplicationV2 actor sheets (v13+). */
+/** Header control on ApplicationV2 actor sheets. */
 Hooks.on('getHeaderControlsApplicationV2', (app, controls) => {
   const actor = app?.document;
   if (!actor || actor.documentName !== 'Actor' || !operational()) return;

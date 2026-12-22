@@ -84,13 +84,9 @@ export async function saveSelection(actor, selection) {
     files: selection.files?.length ? selection.files.map(path => relativise(path).file) : null,
   };
 
-  // v14 has an explicit replace operator; v13 gets the same result in two steps.
-  const ForcedReplacement = foundry.data?.operators?.ForcedReplacement;
-  if (ForcedReplacement) {
-    return actor.update({ [`flags.${MODULE_ID}.${FLAGS.SELECTION}`]: ForcedReplacement.create(value) });
-  }
-  if (actor.getFlag(MODULE_ID, FLAGS.SELECTION)) await actor.unsetFlag(MODULE_ID, FLAGS.SELECTION);
-  return actor.setFlag(MODULE_ID, FLAGS.SELECTION, value);
+  // Replaced, not merged, so facets of an earlier selection do not linger.
+  const { ForcedReplacement } = foundry.data.operators;
+  return actor.update({ [`flags.${MODULE_ID}.${FLAGS.SELECTION}`]: ForcedReplacement.create(value) });
 }
 
 /** Word tokens of a name, lowercased. */

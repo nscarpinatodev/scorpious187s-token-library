@@ -8,7 +8,7 @@ placed tokens, and render them through either Foundry's dynamic token ring or a
 frame of your choosing. Art lives in persistent storage that survives module
 updates.
 
-- **Foundry**: v13 minimum, verified on v14
+- **Foundry**: v14
 - **Requires**: [Scorpious187's Module Library](https://github.com/nscarpinatodev/scorpious187s-lib)
 - **Optional**: [Tokenizer 2](https://www.patreon.com/MrPrimate) — adds frame baking
   and the editor round-trip on import. Everything else works without it.
