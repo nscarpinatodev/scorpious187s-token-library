@@ -2,7 +2,7 @@ import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
-  files, FilePicker, settings, sent, server, put, reset, readManifest,
+  files, FilePicker, ForcedReplacement, settings, sent, server, put, reset, readManifest,
 } from '../../tools/test-support/fake-foundry.js';
 
 const index = await import('./index.js');
@@ -27,8 +27,15 @@ function fakeActor(name, { src = 'icons/svg/mystery-man.svg', type } = {}) {
     prototypeToken: { texture: { src }, randomImg: false },
     getFlag: (_module, key) => flags[key],
     unsetFlag: async (_module, key) => { delete flags[key]; },
-    setFlag: async (_module, key, value) => { flags[key] = value; },
-    update: async data => { actor.updates.push(data); },
+    // Flag replacements land in `flags`, as core would apply them; the rest is recorded.
+    update: async data => {
+      const rest = {};
+      for (const [path, value] of Object.entries(data)) {
+        if (value instanceof ForcedReplacement) flags[path.split('.').pop()] = value.value;
+        else rest[path] = value;
+      }
+      if (Object.keys(rest).length) actor.updates.push(rest);
+    },
   };
   return actor;
 }

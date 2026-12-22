@@ -266,11 +266,10 @@ export function registerSettings() {
  * so the stored value never changes; the box shows the default, which is what
  * storage/paths.js actually uses.
  * @param {Application} app
- * @param {HTMLElement|JQuery} html v13+ passes an element; older shapes a jQuery.
+ * @param {HTMLElement} root
  */
-function disableLibrarySource(app, html) {
-  const root = html instanceof HTMLElement ? html : html?.[0];
-  const input = root?.querySelector(`[name="${MODULE_ID}.${SETTINGS.LIBRARY_SOURCE}"]`);
+function disableLibrarySource(app, root) {
+  const input = root.querySelector(`[name="${MODULE_ID}.${SETTINGS.LIBRARY_SOURCE}"]`);
   if (!input) return;
   input.value = 'data';
   input.disabled = true;

@@ -160,16 +160,12 @@ function chooseImage(actor, document) {
 }
 
 /**
- * An update that deletes one of this module's flags. v14 has an explicit
- * deletion operator; v13 uses the `-=` key prefix.
+ * An update that deletes one of this module's flags.
  * @param {string} flag
  * @returns {Record<string, unknown>}
  */
 function flagDeletion(flag) {
-  const ForcedDeletion = foundry.data?.operators?.ForcedDeletion;
-  return ForcedDeletion
-    ? { [`flags.${MODULE_ID}.${flag}`]: ForcedDeletion.create() }
-    : { [`flags.${MODULE_ID}.-=${flag}`]: null };
+  return { [`flags.${MODULE_ID}.${flag}`]: foundry.data.operators.ForcedDeletion.create() };
 }
 
 /** Finish any apply that could not be resolved synchronously. */

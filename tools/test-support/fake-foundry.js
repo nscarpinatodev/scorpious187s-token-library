@@ -108,7 +108,15 @@ class ApplicationV2 {
   render() { this.renders++; }
   close() { this.closed = true; }
 }
+/** Stand-ins for core's update operators, just enough to read what was sent. */
+export class ForcedDeletion { static create() { return new this(); } }
+export class ForcedReplacement {
+  constructor(value) { this.value = value; }
+  static create(value) { return new this(value); }
+}
+
 globalThis.foundry = {
+  data: { operators: { ForcedDeletion, ForcedReplacement } },
   utils: {
     getRoute: path => `/${path}`,
     deepClone: value => structuredClone(value),
