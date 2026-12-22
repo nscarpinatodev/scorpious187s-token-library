@@ -17,8 +17,8 @@
 
 import { SETTINGS, MODULE_ID, FLAGS } from '../constants.js';
 import { get } from '../settings.js';
-import { isBuilt, images as libraryImages, randomImage } from '../library/index.js';
-import { savedSelection, matchCategory } from '../library/matching.js';
+import { isBuilt, randomImage } from '../library/index.js';
+import { savedSelection, selectionPool, matchCategory } from '../library/matching.js';
 import { ringFields, updateForImage } from '../ring/apply.js';
 import { variantPathFor, hasVariantSync, currentVariant } from '../ring/bake.js';
 import { encodePath } from '../storage/paths.js';
@@ -26,23 +26,33 @@ import { log } from '../logger.js';
 
 /**
  * Applies that could not be resolved synchronously, finished on create.
- * Keyed by actor rather than token id, because preCreateToken runs before the
- * token has one. FIFO per actor, which is correct for multi-drops.
- * @type {Array<{actorId: string, image: object}>}
+ *
+ * preCreateToken runs before the token has an id, so each deferred token is
+ * tagged with a one-off key (FLAGS.DEFERRED) and the entry is looked up by it.
+ * This used to be a FIFO per actor, which broke on a batch where only some
+ * tokens deferred: the first token created took the entry, overwriting the art
+ * it had already been given, and the token that actually deferred was left on
+ * the prototype's art.
+ * @type {Map<string, {image: object, source: 'selection'|'match'}>}
  */
-const deferred = [];
+const deferred = new Map();
 
 export function registerAutoApply() {
   Hooks.on('preCreateToken', onPreCreateToken);
   Hooks.on('createToken', onCreateToken);
 }
 
-/** True when the prototype token is still on stock artwork. */
-function isDefaultArtwork(src) {
+/**
+ * True when the actor's prototype token is still on stock artwork — Foundry's,
+ * or the per-type icon a system such as PF2e gives its new actors.
+ */
+function isDefaultArtwork(actor) {
+  const src = actor.prototypeToken?.texture?.src;
   if (!src) return true;
   const defaults = new Set([
     CONST.DEFAULT_TOKEN,
     'icons/svg/mystery-man.svg',
+    actor.constructor.getDefaultArtwork?.(actor._source)?.texture?.src,
   ].filter(Boolean));
   return defaults.has(src);
 }
@@ -68,6 +78,7 @@ function onPreCreateToken(document, data, options, userId) {
   // neither, so prefer the base actor.
   const actor = document.baseActor ?? document.actor;
   if (!actor) return;
+  if (arrivesWithArt(document, actor)) return;
 
   const choice = chooseImage(actor, document);
   if (!choice) return;
@@ -76,17 +87,43 @@ function onPreCreateToken(document, data, options, userId) {
   const src = encodePath(syncTexturePath(choice.image) ?? '') || null;
   if (!src) {
     // Processed variant not ready — finish asynchronously after create.
-    deferred.push({ actorId: actor.id, image: choice.image });
+    const key = foundry.utils.randomID();
+    deferred.set(key, { image: choice.image, source: choice.source });
+    document.updateSource({ [`flags.${MODULE_ID}.${FLAGS.DEFERRED}`]: key });
     log.debug(`deferring frame-mode apply for "${actor.name}" (composite not baked)`);
     return;
   }
 
-  const update = { 'texture.src': src, ...ringFields(src) };
+  const update = {
+    'texture.src': src,
+    ...ringFields(src),
+    [`flags.${MODULE_ID}.${FLAGS.IMAGE}`]: choice.image.path,
+  };
   if (choice.source === 'match') {
     update[`flags.${MODULE_ID}.${FLAGS.AUTO_APPLIED}`] = true;
   }
   document.updateSource(update);
   log.debug(`${choice.source === 'match' ? 'auto-applied' : 'rolled'} ${choice.image.filename} for "${actor.name}"`);
+}
+
+/**
+ * True when a token being created already has its art: a copy, paste or
+ * duplicate of a placed token, rather than a fresh drop from the actor.
+ *
+ * Pasting creates the token from the original's full data, so it reaches this
+ * hook exactly like a drop — and used to be re-rolled, which made it
+ * impossible to copy a token and keep its face.
+ *
+ * Two signals, because tokens placed before the IMAGE flag existed carry
+ * nothing: our flag, or artwork that differs from what the prototype would
+ * give. A fresh drop always arrives with the prototype's texture (randomImg
+ * prototypes are left to Foundry anyway — see chooseImage).
+ */
+function arrivesWithArt(document, actor) {
+  if (document.getFlag(MODULE_ID, FLAGS.IMAGE)) return true;
+  if (document.getFlag(MODULE_ID, FLAGS.AUTO_APPLIED)) return true;
+  const src = document.texture?.src;
+  return !!src && src !== actor.prototypeToken?.texture?.src;
 }
 
 /**
@@ -101,14 +138,16 @@ function chooseImage(actor, document) {
     if (actor.prototypeToken?.randomImg) return null;
     // A pinned single image is already on the prototype token.
     if (saved.file) return null;
-    const image = randomImage(saved.categoryId, saved.facets);
-    return image ? { image, source: 'selection' } : null;
+    const pool = selectionPool(saved);
+    return pool.length
+      ? { image: pool[Math.floor(Math.random() * pool.length)], source: 'selection' }
+      : null;
   }
 
   if (!get(SETTINGS.AUTO_APPLY)) return null;
   if (actor.prototypeToken?.randomImg) return null;
   if (document.actorLink && !get(SETTINGS.AUTO_APPLY_LINKED)) return null;
-  if (!isDefaultArtwork(actor.prototypeToken?.texture?.src)) return null;
+  if (!isDefaultArtwork(actor)) return null;
 
   const matched = matchCategory(actor);
   if (!matched) return null;
@@ -120,17 +159,35 @@ function chooseImage(actor, document) {
   return { image, source: 'match' };
 }
 
+/**
+ * An update that deletes one of this module's flags.
+ * @param {string} flag
+ * @returns {Record<string, unknown>}
+ */
+function flagDeletion(flag) {
+  return { [`flags.${MODULE_ID}.${flag}`]: foundry.data.operators.ForcedDeletion.create() };
+}
+
 /** Finish any apply that could not be resolved synchronously. */
 async function onCreateToken(document, options, userId) {
   if (game.user.id !== userId || !game.user.isGM) return;
 
-  const actorId = document.baseActor?.id ?? document.actor?.id;
-  const index = deferred.findIndex(entry => entry.actorId === actorId);
-  if (index === -1) return;
-  const [pending] = deferred.splice(index, 1);
+  const key = document.getFlag(MODULE_ID, FLAGS.DEFERRED);
+  if (!key) return;
+  const pending = deferred.get(key);
+  deferred.delete(key);
 
+  // The key has done its job either way; a copy of this token must not carry it.
+  const update = flagDeletion(FLAGS.DEFERRED);
   try {
-    const update = await updateForImage(pending.image);
+    // No entry: a paste of a token whose own finish never ran. Just tidy up.
+    if (pending) {
+      Object.assign(update, await updateForImage(pending.image));
+      // Same marker the synchronous path sets, so a deferred auto-apply is still
+      // recognised as ours and never fights a later manual change.
+      if (pending.source === 'match') update[`flags.${MODULE_ID}.${FLAGS.AUTO_APPLIED}`] = true;
+      update[`flags.${MODULE_ID}.${FLAGS.IMAGE}`] = pending.image.path;
+    }
     await document.update(update);
     log.debug(`completed deferred apply for "${document.name}"`);
   } catch (err) {
@@ -144,7 +201,7 @@ export function rerollToken(tokenDocument) {
   if (!actor) return null;
   const saved = savedSelection(actor);
   if (!saved) return null;
-  const pool = libraryImages(saved.categoryId, saved.facets);
+  const pool = selectionPool(saved);
   if (!pool.length) return null;
   return pool[Math.floor(Math.random() * pool.length)];
 }

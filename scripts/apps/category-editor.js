@@ -3,18 +3,23 @@
  *
  * Covers both "add new categories" and "add new races": a race is just a value
  * of the `race` facet, so one editor handles any trait dimension the GM wants
- * to filter on. Edits are made against a working copy of the overlay manifest
- * and only committed on save.
+ * to filter on. Edits are made against a working copy and only committed on
+ * save.
+ *
+ * The trait section follows the trait editor's rules: an existing trait's id
+ * is fixed, because images are tagged against it and renaming it here would
+ * orphan every one of those tags; and framing is locked outright, because it
+ * decides which images count as portraits.
  */
 
-import { MODULE_ID } from '../constants.js';
+import { MODULE_ID, FRAMING_FACET } from '../constants.js';
 import {
-  category, categories, facets as allFacets, draftOverlay, commit,
-  ensureOverlayCategory, ensureOverlayFacet,
+  category, facets as allFacets, commit, applyTraitEdits, ensureOverlayCategory,
 } from '../library/index.js';
 import { ensureDir } from '../storage/files.js';
 import { artDir, source, slugify } from '../storage/paths.js';
-import { libApi } from '../integrations/lib.js';
+import { confirmDialog } from '../integrations/lib.js';
+import { splitList, bindValueInputs, pendingValues } from './shared.js';
 import { log } from '../logger.js';
 
 const { ApplicationV2, HandlebarsApplicationMixin } = foundry.applications.api;
@@ -36,22 +41,62 @@ export class CategoryEditor extends HandlebarsApplicationMixin(ApplicationV2) {
   };
 
   static PARTS = {
-    body: { template: `modules/${MODULE_ID}/templates/category-editor.hbs`, scrollable: [''] },
+    body: { template: `modules/${MODULE_ID}/templates/category-editor.hbs`, scrollable: ['.stl-editor-scroll'] },
   };
 
+  /** One window per category, plus one for "new", so they never share a DOM id. */
+  static idFor(categoryId) {
+    return `stl-category-editor-${categoryId || 'new'}`;
+  }
+
   constructor(options = {}) {
-    super(options);
+    super({ id: CategoryEditor.idFor(options.categoryId), ...options });
     this.categoryId = options.categoryId ?? null;
     this.browser = options.browser ?? null;
   }
 
-  /** @type {object|null} Working copy of the overlay manifest. */
-  #draft = null;
+  /**
+   * Working copy of the traits: `[{ id, label, values, isNew }]`.
+   * Seeded from the live traits, which include any an art pack contributed.
+   * @type {Array<object>|null}
+   */
+  #traits = null;
+  /** The traits as the window opened, so saving writes only what was changed here. */
+  #original = [];
 
-  get draft() {
-    this.#draft ??= draftOverlay();
-    return this.#draft;
+  get traits() {
+    if (!this.#traits) {
+      this.#original = foundry.utils.deepClone(allFacets());
+      this.#traits = this.#original.map(f => ({ ...f, values: [...f.values], isNew: false }));
+    }
+    return this.#traits;
   }
+
+  /**
+   * Working copy of the category's own fields, as typed.
+   *
+   * Every trait action re-renders the window, and these used to be re-read
+   * from the saved category each time — so adding a trait or a value wiped a
+   * half-filled "new category" form back to blank.
+   * @type {{label: string, categoryId: string, names: string, creatureTypes: string}|null}
+   */
+  #details = null;
+
+  get details() {
+    if (!this.#details) {
+      const existing = this.categoryId ? category(this.categoryId) : null;
+      this.#details = {
+        label: existing?.label ?? '',
+        categoryId: this.categoryId ?? '',
+        names: (existing?.match.names ?? []).join(', '),
+        creatureTypes: (existing?.match.creatureTypes ?? []).join(', '),
+      };
+    }
+    return this.#details;
+  }
+
+  /** Text sitting in each trait's "new value" box, by row, kept across re-renders. */
+  #pending = new Map();
 
   get isNew() {
     return !this.categoryId;
@@ -60,69 +105,76 @@ export class CategoryEditor extends HandlebarsApplicationMixin(ApplicationV2) {
   async _prepareContext() {
     const existing = this.categoryId ? category(this.categoryId) : null;
 
-    // Seed the draft from the live facets the first time the editor opens, so
-    // an existing library is editable rather than appearing empty.
-    if (!this.draft.facets.length) {
-      this.draft.facets = allFacets().map(f => ({ ...f, values: [...f.values] }));
-    }
-
     return {
       isNew: this.isNew,
-      categoryId: this.categoryId ?? '',
-      label: existing?.label ?? '',
-      names: (existing?.match.names ?? []).join(', '),
-      creatureTypes: (existing?.match.creatureTypes ?? []).join(', '),
+      ...this.details,
       imageCount: existing?.images.length ?? 0,
       readOnly: existing?.readOnly ?? false,
-      facets: this.draft.facets.map(f => ({ ...f, valuesText: f.values.join(', ') })),
-      knownCategories: categories().map(c => c.label).join(', '),
+      facets: this.traits.map((trait, index) => ({
+        ...trait,
+        index,
+        locked: trait.id === FRAMING_FACET,
+        pending: this.#pending.get(index) ?? '',
+      })),
     };
   }
 
-  /** Pull the form into the draft so re-renders do not lose typing. */
+  _onRender(context, options) {
+    super._onRender?.(context, options);
+    bindValueInputs(this.element);
+  }
+
+  /** Pull everything typed back into the working copy so re-renders do not lose it. */
   #syncFromForm() {
     const form = this.element;
     if (!form) return;
     const data = foundry.utils.expandObject(new foundry.applications.ux.FormDataExtended(form).object);
 
-    const rows = data.facets ?? {};
-    this.draft.facets = Object.keys(rows)
-      .sort((a, b) => Number(a) - Number(b))
-      .map(index => {
-        const row = rows[index];
-        const id = slugify(row.id);
-        if (!id) return null;
-        return {
-          id,
-          label: String(row.label || id).trim(),
-          values: splitList(row.values),
-        };
-      })
-      .filter(Boolean);
+    // categoryId only exists on a new category's form.
+    for (const key of ['label', 'categoryId', 'names', 'creatureTypes']) {
+      if (key in data) this.details[key] = String(data[key] ?? '');
+    }
+
+    // Unnamed boxes, so FormData never sees them.
+    this.#pending.clear();
+    for (const input of form.querySelectorAll('[data-new-value]')) {
+      if (input.value) this.#pending.set(Number(input.dataset.newValue), input.value);
+    }
+
+    for (const [index, row] of Object.entries(data.facets ?? {})) {
+      const trait = this.traits[Number(index)];
+      if (!trait) continue;
+      if (trait.isNew) trait.id = slugify(row.id ?? '');
+      if (trait.id !== FRAMING_FACET) trait.label = String(row.label ?? '').trim();
+    }
   }
 
   static #onAddFacet() {
     this.#syncFromForm();
-    this.draft.facets.push({ id: '', label: '', values: [] });
+    this.traits.push({ id: '', label: '', values: [], isNew: true });
     this.render();
   }
 
   static #onAddFacetValue(event, target) {
     this.#syncFromForm();
-    const facet = this.draft.facets[Number(target.dataset.index)];
-    if (!facet) return;
-    const input = this.element.querySelector(`[data-new-value="${target.dataset.index}"]`);
-    const value = String(input?.value ?? '').trim();
-    if (!value) return;
-    if (!facet.values.includes(value)) facet.values.push(value);
+    const index = Number(target.dataset.index);
+    const trait = this.traits[index];
+    if (!trait || trait.id === FRAMING_FACET) return;
+    const added = pendingValues(this.element).get(index) ?? [];
+    if (!added.length) return;
+    for (const value of added) {
+      if (!trait.values.includes(value)) trait.values.push(value);
+    }
+    // Only this box is spent; any other half-typed value stays where it was.
+    this.#pending.delete(index);
     this.render();
   }
 
   static #onRemoveFacetValue(event, target) {
     this.#syncFromForm();
-    const facet = this.draft.facets[Number(target.dataset.index)];
-    if (!facet) return;
-    facet.values = facet.values.filter(v => v !== target.dataset.value);
+    const trait = this.traits[Number(target.dataset.index)];
+    if (!trait || trait.id === FRAMING_FACET) return;
+    trait.values = trait.values.filter(v => v !== target.dataset.value);
     this.render();
   }
 
@@ -138,39 +190,62 @@ export class CategoryEditor extends HandlebarsApplicationMixin(ApplicationV2) {
     );
     if (!confirmed) return;
 
-    this.#syncFromForm();
-    const draft = this.draft;
-    draft.categories = draft.categories.filter(c => c.id !== this.categoryId);
-    await commit(draft);
-    log.log(`category "${this.categoryId}" removed from the manifest (files left on disk)`);
+    // An action, not the form handler, so nothing upstream reports a failure.
+    try {
+      // Recorded rather than dropped: the folder is still on disk, and the scan
+      // would bring the category straight back without its tags.
+      await commit((draft) => { ensureOverlayCategory(draft, this.categoryId).removed = true; });
+    } catch (err) {
+      ui.notifications?.error(err?.message ?? String(err));
+      return;
+    }
+    log.log(`category "${this.categoryId}" removed from the library (files left on disk)`);
     await this.browser?.refresh();
     this.close();
   }
 
+  // Validation failures throw rather than return: Foundry only skips
+  // closeOnSubmit when the handler throws, so a plain return closed the editor
+  // and discarded the form.
   static async #onSubmit(event, form, formData) {
     this.#syncFromForm();
     const data = foundry.utils.expandObject(formData.object);
-    const draft = this.draft;
 
     const label = String(data.label ?? '').trim();
     const id = this.categoryId ?? slugify(data.categoryId || label);
-    if (!id) {
-      ui.notifications?.error(game.i18n.localize('STL.Category.NeedName'));
-      return;
+    if (!id) throw new Error(game.i18n.localize('STL.Category.NeedName'));
+
+    // "New" must mean new: saving onto an existing id would silently replace
+    // that category's name and matching rules.
+    if (this.isNew && category(id)) {
+      throw new Error(game.i18n.format('STL.Category.IdTaken', { id }));
     }
 
-    // Facets first, so a category saved alongside a brand-new race value sees it.
-    for (const facet of draft.facets) {
-      const entry = ensureOverlayFacet(draft, facet.id, facet.label);
-      entry.values = [...new Set(facet.values)];
+    // A value typed but never added still counts.
+    for (const [index, values] of pendingValues(this.element)) {
+      const trait = this.traits[index];
+      if (!trait || trait.id === FRAMING_FACET) continue;
+      for (const value of values) if (!trait.values.includes(value)) trait.values.push(value);
     }
 
-    const entry = ensureOverlayCategory(draft, id);
-    entry.label = label || entry.label;
-    entry.match.names = splitList(data.names);
-    entry.match.creatureTypes = splitList(data.creatureTypes);
+    const seen = new Set();
+    for (const trait of this.traits) {
+      if (!trait.id) continue;               // An unnamed new row is simply discarded.
+      if (seen.has(trait.id)) {
+        throw new Error(game.i18n.format('STL.Traits.DuplicateId', { id: trait.id }));
+      }
+      seen.add(trait.id);
+    }
 
-    await commit(draft);
+    await commit((draft) => {
+      // Facets first, so a category saved alongside a brand-new race value sees it.
+      applyTraitEdits(draft, this.#original, this.traits.filter(t => t.id));
+
+      const entry = ensureOverlayCategory(draft, id);
+      entry.label = label || entry.label;
+      entry.match.names = splitList(data.names);
+      entry.match.creatureTypes = splitList(data.creatureTypes);
+    });
 
     // Give a brand-new category somewhere for its art to land.
     if (this.isNew) await ensureDir(source(), artDir(id));
@@ -178,24 +253,4 @@ export class CategoryEditor extends HandlebarsApplicationMixin(ApplicationV2) {
     log.log(`category "${id}" saved`);
     await this.browser?.refresh(id);
   }
-}
-
-/** Split a comma/newline separated field into trimmed, unique entries. */
-function splitList(value) {
-  return [...new Set(
-    String(value ?? '')
-      .split(/[,\n]/)
-      .map(part => part.trim())
-      .filter(Boolean),
-  )];
-}
-
-/** Confirmation dialog, preferring the lib's shared helper. */
-async function confirmDialog(title, content) {
-  const dialogs = libApi()?.utils?.dialogs;
-  if (dialogs?.confirm) return dialogs.confirm(title, content);
-  const result = await foundry.applications.api.DialogV2.confirm({
-    window: { title }, content, rejectClose: false,
-  });
-  return result === true;
 }

@@ -14,13 +14,15 @@
  * bulk-imported art filterable when its filenames say nothing useful.
  */
 
-import { MODULE_ID, RING_MODES, SETTINGS } from '../constants.js';
+import { MODULE_ID, RING_MODES, SETTINGS, LIBRARY_ICON, HOOK_CHANGED } from '../constants.js';
 import { get } from '../settings.js';
 import {
   categories, category, facets as allFacets, facetsFor, images as libraryImages,
   imageCount, isBuilt, build, setImageFacets, removeImages, restoreRemoved, seedDefaults,
+  tokenCount,
 } from '../library/index.js';
-import { libApi } from '../integrations/lib.js';
+import { confirmDialog } from '../integrations/lib.js';
+import { openOnce } from './shared.js';
 import { encodePath } from '../storage/paths.js';
 import { savedSelection } from '../library/matching.js';
 import { applyToActor, applyToTokens, ringMode, resolveActorTarget } from '../ring/apply.js';
@@ -36,7 +38,7 @@ export class TokenLibraryBrowser extends HandlebarsApplicationMixin(ApplicationV
   static DEFAULT_OPTIONS = {
     id: 'stl-browser',
     classes: ['stl', 'stl-window', 'stl-browser'],
-    window: { title: 'STL.Browser.Title', icon: 'fas fa-images', resizable: true },
+    window: { title: 'STL.Browser.Title', icon: LIBRARY_ICON, resizable: true },
     position: { width: 1120, height: 780 },
     actions: {
       selectCategory:  TokenLibraryBrowser.#onSelectCategory,
@@ -57,6 +59,7 @@ export class TokenLibraryBrowser extends HandlebarsApplicationMixin(ApplicationV
       addImages:       TokenLibraryBrowser.#onAddImages,
       addCategory:     TokenLibraryBrowser.#onAddCategory,
       editCategory:    TokenLibraryBrowser.#onEditCategory,
+      editTraits:      TokenLibraryBrowser.#onEditTraits,
       refresh:         TokenLibraryBrowser.#onRefresh,
       seedDefaults:    TokenLibraryBrowser.#onSeedDefaults,
       toggleEmpty:     TokenLibraryBrowser.#onToggleEmpty,
@@ -89,6 +92,8 @@ export class TokenLibraryBrowser extends HandlebarsApplicationMixin(ApplicationV
   /** Hide categories with no art — useful once the starter set is seeded. */
   #hideEmpty = false;
   #visible = PAGE_SIZE;
+  /** Hooks held while the window is open: [name, id]. */
+  #hooks = [];
 
   get categoryId() {
     if (this.#categoryId && category(this.#categoryId)) return this.#categoryId;
@@ -104,10 +109,16 @@ export class TokenLibraryBrowser extends HandlebarsApplicationMixin(ApplicationV
       if (saved && category(saved.categoryId)) {
         this.#filter = foundry.utils.deepClone(saved.facets ?? {});
         if (saved.file) this.#selection = new Set([saved.file]);
+        else if (saved.files) this.#selection = new Set(saved.files);
         return saved.categoryId;
       }
     }
     return categories()[0]?.id ?? null;
+  }
+
+  /** What "Apply to Actor" writes to: the targeted actor, else the first selected token's. */
+  get targetActor() {
+    return this.actor ?? canvas?.tokens?.controlled?.[0]?.actor ?? null;
   }
 
   /** The images the current category + filter select. */
@@ -123,21 +134,23 @@ export class TokenLibraryBrowser extends HandlebarsApplicationMixin(ApplicationV
     const shown = matches.slice(0, this.#visible);
     const mode = ringMode();
     const variant = currentVariant();
-    const untagged = active ? active.images.filter(i => !Object.keys(i.facets).length).length : 0;
+    const untagged = active
+      ? this.matches.filter(i => !Object.keys(i.facets).length).length
+      : 0;
 
     return {
       isGM: game.user.isGM,
-      actor: this.actor,
+      targetName: this.targetActor?.name ?? '',
       totalImages: imageCount(),
       thumbSize: Number(get(SETTINGS.THUMBNAIL_SIZE)) || 256,
-      emptyCount: categories().filter(c => !c.images.length).length,
+      emptyCount: categories().filter(c => !tokenCount(c)).length,
       hideEmpty: this.#hideEmpty,
       categories: categories()
-        .filter(c => !this.#hideEmpty || c.images.length || c.id === this.categoryId)
+        .filter(c => !this.#hideEmpty || tokenCount(c) || c.id === this.categoryId)
         .map(c => ({
         id: c.id,
         label: c.label,
-        count: c.images.length,
+        count: tokenCount(c),
         active: c.id === this.categoryId,
         readOnly: c.readOnly,
       })),
@@ -162,6 +175,7 @@ export class TokenLibraryBrowser extends HandlebarsApplicationMixin(ApplicationV
         selected: this.#selection.has(image.path),
         readOnly: image.readOnly,
         untagged: !Object.keys(image.facets).length,
+        hasPortrait: !!image.portrait,
       })),
       matchCount: matches.length,
       shownCount: shown.length,
@@ -224,13 +238,41 @@ export class TokenLibraryBrowser extends HandlebarsApplicationMixin(ApplicationV
     this.element.style.setProperty('--stl-thumb-size', `${context.thumbSize}px`);
   }
 
-  // ── Actions ────────────────────────────────────────────────────────────────
+  async _onFirstRender(context, options) {
+    await super._onFirstRender?.(context, options);
+    const listen = (name, fn) => this.#hooks.push([name, Hooks.on(name, fn)]);
+    listen('controlToken', () => this.#showTokenSelection());
+    // Covers edits made elsewhere, including by another GM.
+    listen(HOOK_CHANGED, () => this.render());
+  }
 
-  static #onSelectCategory(event, target) {
-    this.#categoryId = target.dataset.categoryId;
+  _onClose(options) {
+    super._onClose?.(options);
+    for (const [name, id] of this.#hooks.splice(0)) Hooks.off(name, id);
+  }
+
+  /** Bring the apply buttons in line with the canvas without redrawing the grid. */
+  #showTokenSelection() {
+    const count = canvas?.tokens?.controlled?.length ?? 0;
+    const button = this.element?.querySelector('[data-action="applyToTokens"]');
+    if (!button) return;
+    button.disabled = !count;
+    button.querySelector('.stl-token-count').textContent = count;
+    this.element.querySelector('.stl-target-name').textContent = this.targetActor?.name ?? '';
+  }
+
+  /** Move to another category, leaving behind everything chosen in this one. */
+  #switchCategory(categoryId) {
+    this.#categoryId = categoryId;
     this.#filter = {};
     this.#selection.clear();
     this.#tagDraft.clear();
+  }
+
+  // ── Actions ────────────────────────────────────────────────────────────────
+
+  static #onSelectCategory(event, target) {
+    this.#switchCategory(target.dataset.categoryId);
     this.#visible = PAGE_SIZE;
     this.render();
   }
@@ -243,13 +285,30 @@ export class TokenLibraryBrowser extends HandlebarsApplicationMixin(ApplicationV
     if (current.size) this.#filter[facetId] = [...current];
     else delete this.#filter[facetId];
     this.#visible = PAGE_SIZE;
+    this.#pruneSelection();
     this.render();
   }
 
   static #onClearFilters() {
     this.#filter = {};
     this.#visible = PAGE_SIZE;
+    this.#pruneSelection();
     this.render();
+  }
+
+  /**
+   * Drop selected images the filter now hides.
+   *
+   * Tagging and removal act on the selection, so anything selected but no
+   * longer visible would be changed without the GM being able to see it.
+   */
+  #pruneSelection() {
+    const visible = new Set(this.matches.map(image => image.path));
+    const kept = [...this.#selection].filter(path => visible.has(path));
+    if (kept.length === this.#selection.size) return;
+    this.#selection = new Set(kept);
+    // Staged values were seeded from the old selection's shared tags.
+    this.#tagDraft.clear();
   }
 
   static #onSelectImage(event, target) {
@@ -316,10 +375,16 @@ export class TokenLibraryBrowser extends HandlebarsApplicationMixin(ApplicationV
     );
 
     const paths = [...this.#selection];
-    await setImageFacets(this.categoryId, paths, assignments);
+    const result = await reportFailure(setImageFacets(this.categoryId, paths, assignments));
+    if (!result) return;
     this.#tagDraft.clear();
-    ui.notifications?.info(game.i18n.format('STL.Tag.Applied', { count: paths.length }));
-    log.log(`tagged ${paths.length} image(s) in "${this.categoryId}"`);
+    if (result.tagged) {
+      ui.notifications?.info(game.i18n.format('STL.Tag.Applied', { count: result.tagged }));
+    }
+    if (result.skipped) {
+      ui.notifications?.warn(game.i18n.format('STL.Tag.SkippedReadOnly', { count: result.skipped }));
+    }
+    log.log(`tagged ${result.tagged} image(s) in "${this.categoryId}"`);
     this.render();
   }
 
@@ -346,14 +411,14 @@ export class TokenLibraryBrowser extends HandlebarsApplicationMixin(ApplicationV
     );
     if (!confirmed) return;
 
-    await removeImages(this.categoryId, paths);
+    if (!await reportFailure(removeImages(this.categoryId, paths).then(() => true))) return;
     this.#selection.clear();
     ui.notifications?.info(game.i18n.format('STL.Remove.Done', { count: paths.length }));
     this.render();
   }
 
   static async #onRestoreRemoved() {
-    await restoreRemoved(this.categoryId);
+    await reportFailure(restoreRemoved(this.categoryId));
     this.render();
   }
 
@@ -383,7 +448,7 @@ export class TokenLibraryBrowser extends HandlebarsApplicationMixin(ApplicationV
   }
 
   static async #onApplyToActor() {
-    const actor = this.actor ?? canvas?.tokens?.controlled?.[0]?.actor;
+    const actor = this.targetActor;
     if (!actor) {
       ui.notifications?.warn(game.i18n.localize('STL.Warn.NoActor'));
       return;
@@ -393,19 +458,38 @@ export class TokenLibraryBrowser extends HandlebarsApplicationMixin(ApplicationV
       categoryId: this.categoryId,
       facets: this.#filter,
       file: this.#pinnedFile(),
+      files: this.#chosenFiles(),
     });
     if (!result) return;
 
     const { worldActor } = resolveActorTarget(actor);
-    ui.notifications?.info(result.touched
+    const message = result.touched
       ? game.i18n.format('STL.Info.AppliedToActorAndTokens', { name: worldActor.name, count: result.touched })
-      : game.i18n.format('STL.Info.AppliedToActor', { name: worldActor.name }));
+      : result.portrait
+        ? game.i18n.format('STL.Info.AppliedToActorWithPortrait', { name: worldActor.name })
+        : game.i18n.format('STL.Info.AppliedToActor', { name: worldActor.name });
+    ui.notifications?.info(message);
     this.render();
   }
 
-  /** Exactly one selected image means "pin this"; anything else means "the set". */
+  /** Exactly one selected image means "pin this". */
   #pinnedFile() {
     return this.#selection.size === 1 ? [...this.#selection][0] : null;
+  }
+
+  /**
+   * Several selected images mean "roll from exactly these".
+   *
+   * When the selection is the whole filtered set, the filter already says the
+   * same thing, so save that instead: it can become a native wildcard, and it
+   * keeps covering art added to the category later.
+   */
+  #chosenFiles() {
+    if (this.#selection.size < 2) return null;
+    const matches = this.matches;
+    const isWholeSet = matches.length === this.#selection.size
+      && matches.every(image => this.#selection.has(image.path));
+    return isWholeSet ? null : [...this.#selection];
   }
 
   /** What a token apply should draw from: the explicit selection, else the filter. */
@@ -441,17 +525,27 @@ export class TokenLibraryBrowser extends HandlebarsApplicationMixin(ApplicationV
 
   static async #onAddImages() {
     const { ImportDialog } = await import('./import-dialog.js');
-    new ImportDialog({ categoryId: this.categoryId, browser: this }).render(true);
+    openOnce(ImportDialog, {
+      id: `stl-import-${this.categoryId}`, categoryId: this.categoryId, browser: this,
+    });
   }
 
   static async #onAddCategory() {
     const { CategoryEditor } = await import('./category-editor.js');
-    new CategoryEditor({ browser: this }).render(true);
+    openOnce(CategoryEditor, { id: CategoryEditor.idFor(null), browser: this });
   }
 
   static async #onEditCategory() {
     const { CategoryEditor } = await import('./category-editor.js');
-    new CategoryEditor({ categoryId: this.categoryId, browser: this }).render(true);
+    openOnce(CategoryEditor, {
+      id: CategoryEditor.idFor(this.categoryId), categoryId: this.categoryId, browser: this,
+    });
+  }
+
+  /** The world's trait vocabulary, edited on its own terms rather than a category's. */
+  static async #onEditTraits() {
+    const { TraitEditor } = await import('./trait-editor.js');
+    openOnce(TraitEditor, { browser: this });
   }
 
   static async #onRefresh() {
@@ -461,7 +555,8 @@ export class TokenLibraryBrowser extends HandlebarsApplicationMixin(ApplicationV
 
   /** Merge the shipped D&D/Pathfinder starter categories and traits. */
   static async #onSeedDefaults() {
-    const added = await seedDefaults();
+    const added = await reportFailure(seedDefaults());
+    if (!added) return;
     ui.notifications?.info(game.i18n.format('STL.Browser.SeededDefaults', added));
     this.render();
   }
@@ -473,20 +568,30 @@ export class TokenLibraryBrowser extends HandlebarsApplicationMixin(ApplicationV
 
   /** Called by the editors once they have committed a change. */
   async refresh(categoryId = null) {
-    if (categoryId) this.#categoryId = categoryId;
+    const next = categoryId ?? this.#categoryId;
+    // Also when the current one has just been removed.
+    if (next !== this.#categoryId || !category(next)) this.#switchCategory(next);
     this.#visible = PAGE_SIZE;
     this.render();
   }
 }
 
-/** Confirmation dialog, preferring the lib's shared helper. */
-async function confirmDialog(title, content) {
-  const dialogs = libApi()?.utils?.dialogs;
-  if (dialogs?.confirm) return dialogs.confirm(title, content);
-  const result = await foundry.applications.api.DialogV2.confirm({
-    window: { title }, content, rejectClose: false,
-  });
-  return result === true;
+/**
+ * Await a library write, turning a failure into a notification.
+ *
+ * Action handlers are not awaited by Foundry, so a throw from one — a manifest
+ * that could not be saved — would otherwise only surface as an unhandled
+ * rejection in the console.
+ * @returns {Promise<any|null>} The result, or null when it failed.
+ */
+async function reportFailure(promise) {
+  try {
+    return await promise;
+  } catch (err) {
+    ui.notifications?.error(err?.message ?? String(err));
+    log.error(err);
+    return null;
+  }
 }
 
 /** Human-readable trait summary for a thumbnail tooltip. */
@@ -504,7 +609,7 @@ let opening = false;
 
 export function openBrowser(options = {}) {
   if (instance?.rendered) {
-    if (options.actor) instance.actor = options.actor;
+    instance.actor = options.actor ?? null;
     instance.render(true);
     return instance;
   }

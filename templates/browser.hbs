@@ -35,6 +35,10 @@
                 data-tooltip="{{localize 'STL.Browser.SeedDefaultsHint'}}">
           <i class="fas fa-list-check"></i>
         </button>
+        <button type="button" data-action="editTraits"
+                data-tooltip="{{localize 'STL.Traits.Title'}}">
+          <i class="fas fa-tags"></i>
+        </button>
         <button type="button" data-action="refresh" data-tooltip="{{localize 'STL.Browser.RefreshHint'}}">
           <i class="fas fa-rotate"></i>
         </button>
@@ -117,6 +121,8 @@
           <img src="{{this.src}}" alt="{{this.filename}}" loading="lazy">
           {{#if this.readOnly}}<i class="fas fa-lock stl-thumb-badge"></i>{{/if}}
           {{#if this.untagged}}<i class="fas fa-tag stl-thumb-badge stl-thumb-untagged"></i>{{/if}}
+          {{#if this.hasPortrait}}<i class="fas fa-user stl-thumb-badge stl-thumb-portrait"
+                                     data-tooltip="{{localize 'STL.Browser.PortraitPaired'}}"></i>{{/if}}
         </button>
       {{else}}
         <p class="stl-empty">{{localize "STL.Browser.NoImages"}}</p>
@@ -182,8 +188,8 @@
             {{/each}}
 
             <div class="stl-tag-actions">
-              <button type="button" data-action="editCategory">
-                <i class="fas fa-plus"></i> {{localize "STL.Category.AddFacet"}}
+              <button type="button" data-action="editTraits">
+                <i class="fas fa-plus"></i> {{localize "STL.Traits.AddTrait"}}
               </button>
               {{#if tagsTouched}}
                 <button type="button" data-action="resetTags">{{localize "STL.Tag.Reset"}}</button>
@@ -196,8 +202,8 @@
             </div>
           {{else}}
             <span class="stl-hint-inline">{{localize "STL.Tag.NoFacets"}}</span>
-            <button type="button" data-action="editCategory">
-              <i class="fas fa-plus"></i> {{localize "STL.Category.AddFacet"}}
+            <button type="button" data-action="editTraits">
+              <i class="fas fa-plus"></i> {{localize "STL.Traits.AddTrait"}}
             </button>
           {{/if}}
         </div>
@@ -210,6 +216,7 @@
       </span>
 
       <div class="stl-action-buttons">
+        <span class="stl-target-name" data-tooltip="{{localize 'STL.Browser.TargetHint'}}">{{targetName}}</span>
         {{#if isGM}}
           <button type="button" data-action="addImages">
             <i class="fas fa-file-import"></i> {{localize "STL.Browser.AddImages"}}
@@ -221,7 +228,7 @@
           {{/if}}
         {{/if}}
         <button type="button" data-action="applyToTokens" {{#unless selectedTokens}}disabled{{/unless}}>
-          <i class="fas fa-bullseye"></i> {{localize "STL.Browser.ApplyToTokens"}} ({{selectedTokens}})
+          <i class="fas fa-bullseye"></i> {{localize "STL.Browser.ApplyToTokens"}} (<span class="stl-token-count">{{selectedTokens}}</span>)
         </button>
         <button type="button" class="stl-primary" data-action="applyToActor">
           <i class="fas fa-user-check"></i> {{localize "STL.Browser.ApplyToActor"}}

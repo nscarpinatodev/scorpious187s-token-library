@@ -64,14 +64,29 @@ export function join(...segments) {
   return segments.map(trimSlashes).filter(Boolean).join('/');
 }
 
-/** The configured library root, normalised. Falls back to the default. */
-export function root() {
-  return trimSlashes(get(SETTINGS.LIBRARY_PATH) || DEFAULT_ROOT);
+/**
+ * A library folder setting as a usable root: decoded, because the folder picker
+ * stores "my%20art" while browse() results are decoded, and blank means the default.
+ */
+export function normalizeRoot(value) {
+  return trimSlashes(decodePath(value || DEFAULT_ROOT));
 }
 
-/** The FilePicker source bucket the library lives in ("data", "forgevtt", …). */
+/** The configured library root, normalised. Falls back to the default. */
+export function root() {
+  return normalizeRoot(get(SETTINGS.LIBRARY_PATH));
+}
+
+/**
+ * The FilePicker source bucket the library lives in.
+ *
+ * Always "data" for now. Other sources (S3, Forge) are not supported: the
+ * manifest is read back through a Foundry server route, which only resolves
+ * for "data". The LIBRARY_SOURCE setting is shown disabled and deliberately
+ * not read, so a world that set it before still lands on a working library.
+ */
 export function source() {
-  return get(SETTINGS.LIBRARY_SOURCE) || 'data';
+  return 'data';
 }
 
 /** True when the library is still using module persistent storage. */
@@ -155,7 +170,7 @@ export function variantFilename(sourcePath, ext) {
 }
 
 /** FNV-1a, base36. Short, stable, and good enough to separate filenames. */
-function hash36(value) {
+export function hash36(value) {
   let h = 0x811c9dc5;
   for (let i = 0; i < value.length; i++) {
     h ^= value.charCodeAt(i);

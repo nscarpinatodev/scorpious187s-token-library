@@ -26,10 +26,11 @@
 
 import { SETTINGS, RING_MODES, MODULE_ID, FLAGS } from '../constants.js';
 import { get, resolveRingEffects } from '../settings.js';
-import { globFor, images as libraryImages } from '../library/index.js';
+import { globFor, portraitFor } from '../library/index.js';
 import { ensureBaked, variantPathFor, pendingBakes, currentVariant } from './bake.js';
-import { encodePath } from '../storage/paths.js';
-import { saveSelection } from '../library/matching.js';
+import { encodePath, source } from '../storage/paths.js';
+import { browse } from '../storage/files.js';
+import { saveSelection, selectionPool } from '../library/matching.js';
 import { log } from '../logger.js';
 
 /** The active presentation mode. */
@@ -98,6 +99,27 @@ export async function updateForImage(image, { prefix = '' } = {}) {
 }
 
 /**
+ * The avatar update for an image, when a portrait is paired with it.
+ *
+ * Token art is a square crop crushed to 512px and clipped to a circle; the
+ * portrait it was cut from is the image an actor sheet actually wants. Pairing
+ * is worked out at index time (library/framing.js), so this is a lookup.
+ *
+ * Returns an empty object when there is no portrait, so the caller's update
+ * simply does not mention `img` and whatever the actor has is left alone.
+ *
+ * @param {object} image
+ * @returns {Record<string, string>}
+ */
+export function avatarUpdate(image) {
+  if (!get(SETTINGS.APPLY_PORTRAIT)) return {};
+  const portrait = portraitFor(image);
+  if (!portrait) return {};
+  // Raw art, not a baked variant: an actor portrait wants no ring and no frame.
+  return { img: encodePath(portrait.path) };
+}
+
+/**
  * Resolve what an "apply to actor" should actually write to.
  *
  * A token for an unlinked actor exposes a *synthetic* actor built from the
@@ -146,7 +168,12 @@ export async function applyToTokens(tokenDocuments, image, { varyPerToken = fals
     const chosen = (varyPerToken && pool?.length)
       ? pool[Math.floor(Math.random() * pool.length)]
       : image;
-    const update = { _id: doc.id, ...(await updateForImage(chosen)) };
+    const update = {
+      _id: doc.id,
+      ...(await updateForImage(chosen)),
+      // Placed tokens only — see FLAGS.IMAGE for why prototypes never get it.
+      [`flags.${MODULE_ID}.${FLAGS.IMAGE}`]: chosen.path,
+    };
     if (!doc.parent) continue;
     if (!byScene.has(doc.parent)) byScene.set(doc.parent, []);
     byScene.get(doc.parent).push(update);
@@ -170,11 +197,11 @@ export async function applyToTokens(tokenDocuments, image, { varyPerToken = fals
  * cannot express an arbitrary facet filter.
  *
  * @param {Actor} actor
- * @param {{categoryId: string, facets: Record<string,string[]>, file: string|null}} selection
+ * @param {{categoryId: string, facets: Record<string,string[]>, file: string|null, files?: string[]|null}} selection
  * @param {object} [options]
  * @param {boolean} [options.updatePlaced=true] Also retexture this actor's
- *        existing tokens on the current scene. Unlinked tokens do not inherit
- *        prototype changes, so without this an NPC appears unaffected.
+ *        existing tokens on the current scene. Placed tokens do not inherit
+ *        prototype changes, so without this they appear unaffected.
  */
 export async function applyToActor(actor, selection, { updatePlaced = true } = {}) {
   const { worldActor, tokenDocument } = resolveActorTarget(actor);
@@ -184,8 +211,11 @@ export async function applyToActor(actor, selection, { updatePlaced = true } = {
   }
 
   const { categoryId, facets = {}, file = null } = selection;
+  // A single pinned file and a hand-picked set are two different selections;
+  // the pin is the narrower one, so it wins.
+  const files = !file && selection.files?.length ? [...selection.files] : null;
 
-  const pool = libraryImages(categoryId, facets);
+  const pool = selectionPool({ categoryId, facets, files });
   if (!pool.length) {
     ui.notifications?.warn(game.i18n.localize('STL.Warn.EmptySelection'));
     return null;
@@ -194,11 +224,15 @@ export async function applyToActor(actor, selection, { updatePlaced = true } = {
   const pinned = file ? pool.find(i => i.path === file) : null;
   const representative = pinned ?? pool[Math.floor(Math.random() * pool.length)];
 
-  const update = await updateForImage(representative, { prefix: 'prototypeToken.' });
+  const avatar = avatarUpdate(representative);
+  const update = {
+    ...await updateForImage(representative, { prefix: 'prototypeToken.' }),
+    ...avatar,
+  };
 
   // A native glob is only possible for an unfiltered, single-directory,
-  // single-extension set — and never for a pinned single image.
-  const glob = pinned ? null : await wildcardFor(categoryId, facets, pool);
+  // single-extension set — never for a pinned image or a hand-picked set.
+  const glob = (pinned || files) ? null : await wildcardFor(categoryId, facets, pool);
   if (glob) {
     update['prototypeToken.texture.src'] = glob;
     update['prototypeToken.randomImg'] = true;
@@ -207,31 +241,35 @@ export async function applyToActor(actor, selection, { updatePlaced = true } = {
   }
 
   await worldActor.update(update);
-  await saveSelection(worldActor, { categoryId, facets, file });
+  await saveSelection(worldActor, { categoryId, facets, file, files });
 
-  // Bring existing tokens in line. Linked tokens follow the prototype on their
-  // own; unlinked ones each hold their own texture and must be written.
+  // Bring existing tokens in line. Every placed token holds its own texture,
+  // linked or not. A linked one is the actor itself, so it gets the same image
+  // as the prototype and avatar; unlinked ones each get their own roll.
   let touched = 0;
   if (updatePlaced) {
     const placed = tokenDocument ? [tokenDocument] : placedTokensFor(worldActor);
-    const unlinked = placed.filter(t => !t.actorLink);
-    if (unlinked.length) {
-      await applyToTokens(unlinked, representative, { varyPerToken: !pinned, pool });
-      touched = unlinked.length;
-    }
+    await applyToTokens(placed.filter(t => t.actorLink), representative);
+    await applyToTokens(placed.filter(t => !t.actorLink), representative, { varyPerToken: !pinned, pool });
+    touched = placed.length;
   }
 
   log.debug(
     `applied ${categoryId} to "${worldActor.name}"`
-    + `${glob ? ` as wildcard ${glob}` : ''}${touched ? `, retextured ${touched} placed token(s)` : ''}`,
+    + `${glob ? ` as wildcard ${glob}` : ''}${touched ? `, retextured ${touched} placed token(s)` : ''}`
+    + `${avatar.img ? ', avatar from paired portrait' : ''}`,
   );
-  return { update, touched };
+  return { update, touched, portrait: avatar.img ?? null };
 }
 
 /**
  * The native wildcard path for a selection, or null when one cannot represent it.
  * When processing applies, the glob has to point at the variant directory,
  * which means the whole set must already be processed.
+ *
+ * Foundry matches whatever is on disk, so the glob is only used when that is
+ * exactly the selected set. Removed images stay on disk, and one processed
+ * folder holds a whole category however its source art was nested.
  */
 async function wildcardFor(categoryId, facets, pool) {
   // A dynamic ring pins its own subject texture, so randomImg would randomise
@@ -239,20 +277,22 @@ async function wildcardFor(categoryId, facets, pool) {
   // token instead (hooks/auto-apply.js).
   if (ringMode() !== RING_MODES.FRAME) return null;
 
-  const glob = globFor(categoryId, facets);
-  if (!glob) return null;
+  if (!globFor(categoryId, facets)) return null;
 
   const variant = currentVariant();
-  if (!variant) return encodePath(glob.slice(0, glob.lastIndexOf('/')))
-    + glob.slice(glob.lastIndexOf('/')); // Raw art is what tokens actually use.
-
   const pending = await pendingBakes(pool);
   if (pending.length) return null; // Caller should process the set first.
 
-  const sample = variantPathFor(pool[0], variant);
+  // With no variant, raw art is what tokens actually use.
+  const wanted = new Set(pool.map(image => (variant ? variantPathFor(image, variant) : image.path)));
+  const [sample] = wanted;
   const dir = sample.slice(0, sample.lastIndexOf('/'));
-  const ext = sample.slice(sample.lastIndexOf('.') + 1);
-  return `${encodePath(dir)}/*.${ext}`;
+  const ext = sample.slice(sample.lastIndexOf('.'));
+
+  const { files } = await browse(source(), dir);
+  const matched = files.filter(file => file.endsWith(ext));
+  if (matched.length !== wanted.size || !matched.every(file => wanted.has(file))) return null;
+  return `${encodePath(dir)}/*${ext}`;
 }
 
 /** Clear a library assignment from an actor. */

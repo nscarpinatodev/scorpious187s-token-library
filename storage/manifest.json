@@ -45,7 +45,10 @@
         "young",
         "adult",
         "middle-aged",
-        "elderly"
+        "elderly",
+        "mature",
+        "veteran",
+        "elder"
       ]
     },
     {
@@ -91,7 +94,107 @@
         "neutral",
         "hostile",
         "wary",
-        "wounded"
+        "wounded",
+        "stern",
+        "skeptical",
+        "amused",
+        "joyful",
+        "grieving",
+        "defiant",
+        "serene",
+        "suspicious",
+        "terrified",
+        "delighted",
+        "alert",
+        "patient",
+        "curious",
+        "startled",
+        "mischievous",
+        "anxious",
+        "nervous",
+        "disciplined",
+        "sly",
+        "weary",
+        "powerful",
+        "calculating",
+        "severe",
+        "contemptuous",
+        "sorrowful",
+        "hopeful",
+        "jovial",
+        "cheerful",
+        "fierce",
+        "cocky",
+        "reckless",
+        "watchful",
+        "unimpressed",
+        "genial",
+        "bashful",
+        "proud",
+        "earnest",
+        "controlled",
+        "grim",
+        "audacious",
+        "intense",
+        "determined",
+        "boisterous",
+        "stoic",
+        "focused",
+        "embarrassed",
+        "angry"
+      ]
+    },
+    {
+      "id": "archetype",
+      "label": "Archetype",
+      "values": [
+        "archer",
+        "bruiser",
+        "raider",
+        "rogue",
+        "scout",
+        "skirmisher",
+        "warrior",
+        "brute",
+        "duelist",
+        "berserker",
+        "sentry",
+        "hunter",
+        "tracker",
+        "spy",
+        "assassin",
+        "leader",
+        "recruit",
+        "mage",
+        "sorcerer",
+        "warlock",
+        "priest",
+        "druid",
+        "bard",
+        "monk",
+        "healer",
+        "alchemist"
+      ]
+    },
+    {
+      "id": "origin",
+      "label": "Origin",
+      "values": []
+    },
+    {
+      "id": "faction",
+      "label": "Faction",
+      "values": [
+        "dragon-imperium",
+        "freewing-enclave"
+      ]
+    },
+    {
+      "id": "framing",
+      "label": "Framing",
+      "values": [
+        "token",
+        "portrait"
       ]
     }
   ],
@@ -201,7 +304,7 @@
       },
       "images": [
         {
-          "file": "art/commoner/openart-021778528515885fef143c4098cd8cc7e0dd8c08d18f9dbf6903c_0_1778528564110_9a1b56d1.webp",
+          "file": "art/commoner/openart-021778528515885fef143c4098cd8cc7e0dd8c08d18f9dbf6903c_0_1778528564110_9a1b56d1-portrait.webp",
           "external": false,
           "removed": false,
           "facets": {
@@ -214,7 +317,7 @@
           }
         },
         {
-          "file": "art/commoner/openart-021778529082469f147e4ba9f32c95179b8fd5b208fc9b4fdbada_0_1778529131896_748b99b2.webp",
+          "file": "art/commoner/openart-021778529082469f147e4ba9f32c95179b8fd5b208fc9b4fdbada_0_1778529131896_748b99b2-portrait.webp",
           "external": false,
           "removed": false,
           "facets": {
@@ -227,7 +330,7 @@
           }
         },
         {
-          "file": "art/commoner/openart-0217785300249664d21f3e3e165e25fcf12f86815b4407f73dcbb_0_1778530076084_2247af0f.webp",
+          "file": "art/commoner/openart-0217785300249664d21f3e3e165e25fcf12f86815b4407f73dcbb_0_1778530076084_2247af0f-portrait.webp",
           "external": false,
           "removed": false,
           "facets": {
@@ -240,7 +343,7 @@
           }
         },
         {
-          "file": "art/commoner/openart-02177852876978381fbe8801b4cfc8e3454077f6383f7cf6013b4_0_1778528818939_871844dc.webp",
+          "file": "art/commoner/openart-02177852876978381fbe8801b4cfc8e3454077f6383f7cf6013b4_0_1778528818939_871844dc-portrait.webp",
           "external": false,
           "removed": false,
           "facets": {
@@ -253,7 +356,7 @@
           }
         },
         {
-          "file": "art/commoner/openart-02177853031766299f4740eadd3360aa6250e68d85f7ec7c856e9_0_1778530366205_0ff91a9b.webp",
+          "file": "art/commoner/openart-02177853031766299f4740eadd3360aa6250e68d85f7ec7c856e9_0_1778530366205_0ff91a9b-portrait.webp",
           "external": false,
           "removed": false,
           "facets": {
@@ -266,7 +369,7 @@
           }
         },
         {
-          "file": "art/commoner/openart-02177853059678696d528c8df2143421f3e331d7739c2b1e1ed01_0_1778530646670_a70ede9c.webp",
+          "file": "art/commoner/openart-02177853059678696d528c8df2143421f3e331d7739c2b1e1ed01_0_1778530646670_a70ede9c-portrait.webp",
           "external": false,
           "removed": false,
           "facets": {
@@ -279,7 +382,7 @@
           }
         },
         {
-          "file": "art/commoner/Seralyne 3.webp",
+          "file": "art/commoner/Seralyne 3-portrait.webp",
           "external": false,
           "removed": false,
           "facets": {
@@ -292,7 +395,7 @@
           }
         },
         {
-          "file": "art/commoner/openart-02177874137686432716c93dca5f9defc0d360fd0d690bd8fbe6b_0_1778741436706_ff4dd6f0.webp",
+          "file": "art/commoner/openart-02177874137686432716c93dca5f9defc0d360fd0d690bd8fbe6b_0_1778741436706_ff4dd6f0-portrait.webp",
           "external": false,
           "removed": false,
           "facets": {

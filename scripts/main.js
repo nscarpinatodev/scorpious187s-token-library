@@ -1,16 +1,13 @@
 /**
  * Scorpious187's Token Library — entry point.
- * Foundry VTT v13/v14.
+ * Foundry VTT v14.
  *
- * Follows the family's init/ready shape rather than the lib's registerModule()
- * bootstrap: the lib publishes its API from inside its own init hook, so it is
- * not reachable at module-evaluation time, which is when registerModule() would
- * have to run. Reading `game.modules.get(LIB_ID).api` from our init works
- * because Foundry loads declared dependencies first.
+ * Follows the family's init/ready shape. The library's code is imported
+ * through integrations/lib.js.
  */
 
 import {
-  MODULE_ID, LIB_ID, SETTINGS, HOOK_PATH_CHANGED,
+  MODULE_ID, LIB_ID, SETTINGS, HOOK_PATH_CHANGED, LIBRARY_ICON, SOCKET_MANIFEST_SAVED,
 } from './constants.js';
 import { registerSettings, noteCurrentPath } from './settings.js';
 import {
@@ -21,13 +18,18 @@ import { applyToActor, applyToTokens, ringMode } from './ring/apply.js';
 import { warmCache, invalidateCache, needsProcessing } from './ring/bake.js';
 import { ensureLibraryTree, resumeInterruptedRelocation, runWithProgress } from './storage/relocate.js';
 import { browseImages } from './storage/files.js';
-import { framesDir, source } from './storage/paths.js';
+import { framesDir, source, normalizeRoot } from './storage/paths.js';
 import { registerAutoApply } from './hooks/auto-apply.js';
 import { openBrowser, TokenLibraryBrowser } from './apps/browser.js';
 import { CategoryEditor } from './apps/category-editor.js';
+import { TraitEditor } from './apps/trait-editor.js';
 import { ImportDialog } from './apps/import-dialog.js';
+import { openPromoteDialog, promotionTargets } from './apps/promote-dialog.js';
+import { canPromote, promoteToken } from './actors/promote.js';
 import { registerFrameSource, available as tokenizerAvailable } from './integrations/tokenizer2.js';
-import { libApi } from './integrations/lib.js';
+import {
+  registerHelpers, registerTheming, preloadTemplates, addTokenHudButton, makeSocketRouter,
+} from './integrations/lib.js';
 import { log } from './logger.js';
 
 /** Punch theme values through Foundry's high-specificity window chrome. */
@@ -39,11 +41,23 @@ const INLINE_THEME_TARGETS = [
 
 let libMissing = false;
 
+/**
+ * Whether the module is in a state where its entry points should do anything.
+ *
+ * The hooks below are registered at module scope, so they fire even on the init
+ * path that bailed out for a missing lib — and every one of them leads to the
+ * browser, which reads settings that were never registered. Foundry normally
+ * refuses to enable us without the lib, so this is a backstop rather than a
+ * routine path.
+ */
+function operational() {
+  return !libMissing && game.user?.isGM === true;
+}
+
 // ── Init ─────────────────────────────────────────────────────────────────────
 
 Hooks.once('init', () => {
-  const lib = libApi();
-  if (!lib) {
+  if (!game.modules.get(LIB_ID)?.active) {
     libMissing = true;
     Hooks.once('ready', () => ui.notifications.error(
       `${MODULE_ID} requires the "Scorpious187's Module Library" (${LIB_ID}) module. `
@@ -52,9 +66,9 @@ Hooks.once('init', () => {
   }
 
   registerSettings();
-  lib.utils.registerHelpers('stl');
+  registerHelpers('stl');
 
-  lib.theming.register({
+  registerTheming({
     moduleId: MODULE_ID,
     prefix: '--stl-',
     windowClass: 'stl-window',
@@ -70,17 +84,25 @@ Hooks.once('init', () => {
 Hooks.once('ready', async () => {
   if (libMissing) return;
 
-  const lib = libApi();
-  await lib.utils.preloadTemplates(MODULE_ID, [
-    'browser.hbs', 'category-editor.hbs', 'import-dialog.hbs', 'bake-progress.hbs',
+  await preloadTemplates(MODULE_ID, [
+    'browser.hbs', 'category-editor.hbs', 'trait-editor.hbs', 'import-dialog.hbs',
+    'bake-progress.hbs',
   ]);
 
   noteCurrentPath();
 
-  if (game.user.isGM) {
-    await ensureLibraryTree();
-    await resumeInterruptedRelocation();
-  }
+  // Another GM saved the manifest: rebuild, so this client is not showing (or
+  // editing) an outdated library.
+  makeSocketRouter(MODULE_ID, {
+    any: {
+      [SOCKET_MANIFEST_SAVED]: (payload, senderId) => {
+        if (!game.user.isGM || !game.users.get(senderId)?.isGM) return;
+        build().catch(err => log.error('rebuilding after a remote edit failed:', err));
+      },
+    },
+  });
+
+  if (game.user.isGM) await ensureLibraryTree();
 
   await build();
 
@@ -109,12 +131,27 @@ Hooks.once('ready', async () => {
     openBrowser,
     TokenLibraryBrowser,
     CategoryEditor,
+    TraitEditor,
     ImportDialog,
     library: { build, categories, category, imageCount, isBuilt, seedDefaults },
     matching: { matchCategory, savedSelection },
     apply: { applyToActor, applyToTokens, ringMode },
+    actors: { promoteToken, canPromote, openPromoteDialog },
     storage: { ensureLibraryTree, relocate: runWithProgress },
   });
+
+  // Not awaited: the prompt waits on the GM, and startup should not. The
+  // library already works from whatever reached the new root; a finished
+  // resume just needs a rebuild to pick up the rest.
+  if (game.user.isGM) {
+    resumeInterruptedRelocation()
+      .then(async (copied) => {
+        if (!copied) return;
+        invalidateCache();
+        await build();
+      })
+      .catch(err => log.error('resuming the library move failed:', err));
+  }
 
   log.log(`Ready — ${categories().length} categories, ${imageCount()} images`);
 });
@@ -123,20 +160,24 @@ Hooks.once('ready', async () => {
 
 /** Moving the library root means physically copying its contents. */
 Hooks.on(HOOK_PATH_CHANGED, async (newPath, previousPath) => {
-  if (!game.user.isGM || !previousPath || previousPath === newPath) return;
-  log.log(`library root changed: ${previousPath} → ${newPath}`);
-  await runWithProgress(previousPath);
+  // A blank setting means the default folder, so compare resolved roots.
+  if (!game.user.isGM || previousPath === null) return;
+  const from = normalizeRoot(previousPath);
+  const to = normalizeRoot(newPath);
+  if (from === to) return;
+  log.log(`library root changed: ${from} → ${to}`);
+  await runWithProgress(from);
   invalidateCache();
   await build();
 });
 
-/** A different frame, mask, mode, or format changes which variant files apply. */
+/** A different frame, mask, mode, size, or format changes which variant files apply. */
 Hooks.on('updateSetting', async (setting) => {
   if (!setting?.key?.startsWith(`${MODULE_ID}.`)) return;
   const key = setting.key.split('.').slice(1).join('.');
   const relevant = [
     SETTINGS.FRAME_SRC, SETTINGS.MASK_MODE, SETTINGS.RING_MASK, SETTINGS.SUBJECT_FIT,
-    SETTINGS.RING_MODE, SETTINGS.EXPORT_FORMAT,
+    SETTINGS.RING_MODE, SETTINGS.EXPORT_FORMAT, SETTINGS.EXPORT_SIZE,
   ];
   if (!relevant.includes(key)) return;
 
@@ -150,7 +191,7 @@ Hooks.on('updateSetting', async (setting) => {
 
 /** Token layer control, so the browser is reachable without a token selected. */
 Hooks.on('getSceneControlButtons', (controls) => {
-  if (!game.user.isGM) return;
+  if (!operational()) return;
 
   // Only onChange. SceneControls#onChange invokes onChange *and* the deprecated
   // onClick for the same activation, so registering both opens the browser
@@ -159,27 +200,22 @@ Hooks.on('getSceneControlButtons', (controls) => {
   const tool = {
     name: 'stl-browser',
     title: 'STL.Browser.Title',
-    icon: 'fas fa-images',
+    icon: LIBRARY_ICON,
     button: true,
     visible: true,
     order: 100,
     onChange: () => openBrowser(),
   };
 
-  // v13 reshaped controls from an array into a record of control groups.
-  if (Array.isArray(controls)) {
-    controls.find(c => c.name === 'token' || c.name === 'tokens')?.tools.push(tool);
-  } else if (controls.tokens) {
-    controls.tokens.tools[tool.name] = tool;
-  }
+  if (controls.tokens) controls.tokens.tools[tool.name] = tool;
 });
 
-/** Header control on ApplicationV2 actor sheets (v13+). */
+/** Header control on ApplicationV2 actor sheets. */
 Hooks.on('getHeaderControlsApplicationV2', (app, controls) => {
   const actor = app?.document;
-  if (!actor || actor.documentName !== 'Actor' || !game.user.isGM) return;
+  if (!actor || actor.documentName !== 'Actor' || !operational()) return;
   controls.push({
-    icon: 'fas fa-images',
+    icon: LIBRARY_ICON,
     label: 'STL.Browser.OpenForActor',
     action: 'stlOpenBrowser',
     onClick: () => openBrowser({ actor }),
@@ -189,25 +225,32 @@ Hooks.on('getHeaderControlsApplicationV2', (app, controls) => {
 /** Header button on legacy Application actor sheets. */
 Hooks.on('getActorSheetHeaderButtons', (sheet, buttons) => {
   const actor = sheet.actor ?? sheet.document;
-  if (!actor || !game.user.isGM) return;
+  if (!actor || !operational()) return;
   buttons.unshift({
     label: game.i18n.localize('STL.Browser.OpenForActor'),
     class: 'stl-open-browser',
-    icon: 'fas fa-images',
+    icon: LIBRARY_ICON,
     onclick: () => openBrowser({ actor }),
   });
 });
 
 /** Token HUD button, using the lib's version-normalised injector. */
 function registerTokenHudButton() {
-  const addTokenHudButton = libApi()?.utils?.addTokenHudButton;
-  if (!addTokenHudButton) return;
   addTokenHudButton({
     cssClass: 'stl-hud-library',
-    icon: 'fas fa-images',
+    icon: LIBRARY_ICON,
     tooltip: game.i18n.localize('STL.Browser.OpenForActor'),
-    condition: () => game.user.isGM,
+    condition: () => operational(),
     onClick: (actor) => openBrowser({ actor }),
+  });
+
+  // Only on unlinked tokens: a linked one already is its own actor.
+  addTokenHudButton({
+    cssClass: 'stl-hud-promote',
+    icon: 'fas fa-user-plus',
+    tooltip: game.i18n.localize('STL.Promote.Button'),
+    condition: (actor, hud) => operational() && canPromote(hud?.object?.document),
+    onClick: (actor, hud) => openPromoteDialog(promotionTargets(hud?.object?.document ?? null)),
   });
 }
 
@@ -215,8 +258,8 @@ function registerTokenHudButton() {
 function addActorContext(options) {
   options.push({
     name: game.i18n.localize('STL.Browser.OpenForActor'),
-    icon: '<i class="fas fa-images"></i>',
-    condition: () => game.user.isGM,
+    icon: `<i class="${LIBRARY_ICON}"></i>`,
+    condition: () => operational(),
     callback: (li) => {
       const el = li?.dataset ? li : (li?.[0] ?? li?.currentTarget ?? null);
       const id = el?.dataset?.documentId ?? el?.dataset?.entryId

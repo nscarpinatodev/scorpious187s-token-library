@@ -17,7 +17,7 @@ import {
   ART_PACK_FLAG, ART_PACK_MANIFEST_FLAG,
 } from '../constants.js';
 import { root, source, manifestPath, join, slugify, decodePath } from './paths.js';
-import { readJson, uploadJson } from './files.js';
+import { readJson, readJsonStrict, uploadJson } from './files.js';
 import { log } from '../logger.js';
 
 /** An empty but valid manifest. */
@@ -62,6 +62,9 @@ export function normalize(raw) {
           .map(String).filter(Boolean),
       },
       images: normalizeImages(category.images),
+      // Suppresses the category the way `removed` does an image: its folder is
+      // still on disk, so the scan would otherwise bring it straight back.
+      ...(category.removed === true ? { removed: true } : {}),
     });
   }
 
@@ -127,9 +130,21 @@ function normalizeImageFacets(facets) {
   return out;
 }
 
-/** Read the GM overlay. Returns an empty manifest when none exists yet. */
+/**
+ * Read the GM overlay. Returns an empty manifest when none exists yet.
+ *
+ * Throws when a manifest exists but cannot be read — a typo, a server error.
+ * Treating that as "none yet" let the next edit save over the real file.
+ */
 export async function loadOverlay() {
-  const raw = await readJson(manifestPath());
+  let raw;
+  try {
+    raw = await readJsonStrict(manifestPath());
+    if (raw !== null && (typeof raw !== 'object' || Array.isArray(raw))) throw new Error('not a JSON object');
+  } catch (err) {
+    log.error(`could not read ${manifestPath()}:`, err);
+    throw new Error(game.i18n.format('STL.Warn.ManifestUnreadable', { path: manifestPath() }));
+  }
   if (!raw) log.debug('no overlay manifest yet — starting empty');
   return normalize(raw);
 }
@@ -182,11 +197,18 @@ export async function loadSources() {
     log.debug(`art pack loaded: ${pack.id}`);
   }
 
+  // Unreadable: say so and show what the scan finds. Edits stay blocked, because
+  // every save re-reads the manifest first and that read throws too.
+  const overlay = await loadOverlay().catch((err) => {
+    if (game.user?.isGM) ui.notifications?.error(err.message, { permanent: true });
+    return defaultManifest();
+  });
+
   sources.push({
     id: 'overlay',
     root: root(),
     readOnly: false,
-    manifest: await loadOverlay(),
+    manifest: overlay,
   });
 
   return sources;

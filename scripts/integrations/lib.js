@@ -1,24 +1,22 @@
 /**
- * Access to scorpious187s-lib.
+ * The shared library (scorpious187s-lib), a required dependency.
  *
- * The library is a separate Foundry module, so its exports are only reachable
- * at runtime through `game.modules.get(id).api` — which is populated during the
- * lib's own init hook. Nothing here may be called at module-evaluation time.
+ * Everything this module takes from the library comes through this one file,
+ * so the cross-module path lives in a single place. The path is relative on
+ * purpose: an absolute '/modules/...' import breaks under a route prefix.
+ *
+ * The library's public file loads outside Foundry too, so the Node tests can
+ * import files that depend on it as long as the library is checked out next
+ * to this module (as it is in Foundry's modules folder).
  */
 
-import { LIB_ID } from '../constants.js';
+import { dialogs } from '../../../scorpious187s-lib/scripts/api.js';
 
-/** @returns {object|null} The lib's frozen API, or null if it is not active. */
-export function libApi() {
-  return game?.modules?.get(LIB_ID)?.api ?? null;
-}
+export * from '../../../scorpious187s-lib/scripts/api.js';
 
-/** @returns {boolean} True when the lib is installed and active. */
-export function hasLib() {
-  return !!libApi();
-}
-
-/** Shorthand for the lib's utils namespace. */
-export function libUtils() {
-  return libApi()?.utils ?? null;
-}
+/**
+ * Yes/no confirmation through the library's shared helper, so the family's
+ * dialogs look alike.
+ * @returns {Promise<boolean>}
+ */
+export const confirmDialog = (title, content) => dialogs.confirm(title, content);

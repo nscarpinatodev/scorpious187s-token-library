@@ -10,6 +10,13 @@ export const MODULE_TITLE = "Scorpious187's Token Library";
 export const LIB_ID = 'scorpious187s-lib';
 export const TOKENIZER_ID = 'tokenizer-2';
 
+/**
+ * The library's icon, wherever it can be opened from. Not `fa-images`:
+ * Tokenizer 2 puts that on the token HUD and the actor context menu too, so
+ * the two buttons were indistinguishable side by side.
+ */
+export const LIBRARY_ICON = 'fas fa-swatchbook';
+
 export const SETTINGS = Object.freeze({
   LIBRARY_PATH:   'libraryPath',
   LIBRARY_SOURCE: 'librarySource',
@@ -22,6 +29,7 @@ export const SETTINGS = Object.freeze({
   RING_COLOR:     'ringColor',
   RING_BACKGROUND:'ringBackground',
   RING_EFFECTS:   'ringEffects',
+  APPLY_PORTRAIT: 'applyPortrait',
   AUTO_APPLY:     'autoApply',
   AUTO_APPLY_LINKED: 'autoApplyLinked',
   EXPORT_SIZE:    'exportSize',
@@ -33,11 +41,12 @@ export const SETTINGS = Object.freeze({
 /**
  * How a chosen image is turned into a rendered token.
  *
- * DYNAMIC leaves ring.subject.texture blank on purpose so wildcards keep
- * randomising — see client/canvas/placeables/tokens/ring.mjs, which only
- * overrides the subject mesh when that field is truthy. The artwork itself is
- * still masked to a circle first, otherwise a square portrait spills outside
- * the ring; that is what RING_MASK is for.
+ * DYNAMIC sets ring.subject.texture explicitly, which is what puts the artwork
+ * inside the ring band rather than over it — ring/apply.js has the full account
+ * of why the blank-subject alternative looked right and was not. The artwork is
+ * masked to a circle first, otherwise a square portrait spills outside the ring;
+ * that is what RING_MASK is for. The cost is that native wildcards cannot vary a
+ * dynamic ring, so DYNAMIC rolls per token in hooks/auto-apply.js instead.
  */
 export const RING_MODES = Object.freeze({
   DYNAMIC: 'dynamic',
@@ -91,12 +100,46 @@ export const SUBJECT_FITS = Object.freeze({
  */
 export const COMPOSITE_VERSION = 4;
 
+/**
+ * How a file is framed, as opposed to what it depicts.
+ *
+ * Art collections mix token art with the portrait and reference sheets it was
+ * cut from, and both land in the same folder. Only the square token art belongs
+ * in a randomisation pool — a 3:4 reference sheet dropped on the canvas reads as
+ * a bug — so framing is a trait like any other, and the pools filter on it.
+ *
+ * Portraits are not wasted, though: an image paired with one applies it to the
+ * actor's avatar (see library/framing.js).
+ */
+export const FRAMING_FACET = 'framing';
+
+export const FRAMING = Object.freeze({
+  TOKEN:    'token',
+  PORTRAIT: 'portrait',
+});
+
 /** Actor/token flags on this module's namespace. */
 export const FLAGS = Object.freeze({
   /** The GM's saved browser selection: {categoryId, facets, file|null, wildcard}. */
   SELECTION: 'selection',
   /** Set on tokens we auto-applied, so we never fight a later manual change. */
   AUTO_APPLIED: 'autoApplied',
+  /**
+   * The library image (decoded source path) a placed token was given.
+   *
+   * Two jobs. A copied or pasted token carries its flags along, so this is how
+   * creation tells "a copy of a token that already has its art" from "a fresh
+   * drop to roll for" — without it every paste re-rolled. And it is how
+   * promoting a token finds the portrait paired with its art. Never set on a
+   * prototype token: then every fresh drop would look like a copy.
+   */
+  IMAGE: 'image',
+  /**
+   * A one-off key on a token whose art could not be chosen synchronously at
+   * creation, matching it to its pending entry in hooks/auto-apply.js. Removed
+   * as soon as that entry is finished.
+   */
+  DEFERRED: 'deferred',
 });
 
 // ── Storage layout ───────────────────────────────────────────────────────────
@@ -121,8 +164,22 @@ export const DIRS = Object.freeze({
 export const MANIFEST_FILE = 'manifest.json';
 export const MANIFEST_VERSION = 1;
 
-/** Marker file written after a relocation copy so it can resume after a reload. */
-export const RELOCATE_STATE_FILE = '.relocate-state.json';
+/**
+ * How deep the art tree is walked, by everything that walks it.
+ *
+ * Shared because the walkers have to agree: the scanner treats subfolders as
+ * traits and so descends, and relocation has to carry that same tree across
+ * intact. When only the scanner knew about nesting, moving a library copied
+ * the top level and silently dropped everything below it.
+ */
+export const MAX_TREE_DEPTH = 6;
+
+/**
+ * Marker file written after a relocation copy so it can resume after a reload.
+ * No leading dot: Foundry's web server answers 404 for dotfiles, so the marker
+ * could be written but never read back.
+ */
+export const RELOCATE_STATE_FILE = 'relocate-state.json';
 
 // ── Hooks we fire ────────────────────────────────────────────────────────────
 
@@ -136,6 +193,9 @@ export const HOOK_CHANGED = `${MODULE_ID}.changed`;
  * setting announces the change and main.js decides what to do about it.
  */
 export const HOOK_PATH_CHANGED = `${MODULE_ID}.libraryPathChanged`;
+
+/** Socket message telling the other clients that the manifest was saved. */
+export const SOCKET_MANIFEST_SAVED = 'manifestSaved';
 
 // ── Art packs ────────────────────────────────────────────────────────────────
 
@@ -155,7 +215,10 @@ export const ART_PACK_MANIFEST_FLAG = 'manifest';
 
 // ── Misc ─────────────────────────────────────────────────────────────────────
 
-export const IMAGE_EXTENSIONS = Object.freeze(['webp', 'png', 'jpg', 'jpeg', 'avif', 'svg']);
+/** Every image type Foundry lets a user upload, so nothing importable is skipped by a scan or a move. */
+export const IMAGE_EXTENSIONS = Object.freeze([
+  'webp', 'png', 'jpg', 'jpeg', 'avif', 'svg', 'gif', 'apng', 'bmp', 'tiff',
+]);
 
 /** Uploads are one HTTP POST each; keep concurrency modest so the server copes. */
 export const UPLOAD_CONCURRENCY = 4;
